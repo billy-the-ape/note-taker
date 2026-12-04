@@ -496,7 +496,8 @@ const URLISH = /(?:https?:\/\/|www\.)\S+/iu;
  *   paste from a chat log, and it is the only reading of "wrapping both URL and text" that does not
  *   make somebody retype the half they already had;
  * * the selection is only a URL → `[url](url)`, because somebody selecting a bare link and pressing
- *   "link" wants a real link, and an empty label is a worse guess than an address one;
+ *   "link" wants a real link, and an empty label is a worse guess than an address one — the label is the
+ *   address **as typed**, since the scheme the destination may need is not text the person omitted;
  * * any other selection keeps its text and gets an empty target with the caret *inside the
  *   parentheses*, so the next keystroke is the address (the caret goes after the finished link when
  *   the address was already there — there is nothing left to type);
@@ -518,9 +519,17 @@ export const link: Transform = (rawSelection, text) => {
 
   const found = URLISH.exec(selected);
   if (found !== null) {
-    const href = found[0].trim();
-    const label = selected.replace(href, ' ').replace(/\s+/gu, ' ').trim();
-    const target = label.length === 0 ? href : label;
+    const raw = found[0].trim();
+    // A bare `www.` host has no scheme, and Markdown reads a scheme-less destination as a **relative** URL:
+    // `[docs](www.example.com)` becomes `<a href="www.example.com">`, which the browser resolves against
+    // `/app/note/<id>` — so the click opens a note that does not exist instead of the site. `URLISH` lets
+    // that shape in because it is the shape of a paste from a chat log, so the transform is the place that
+    // knows better. The *label* still comes from the text as it was typed (`raw`, not `href`), because the
+    // person's words are the label and the scheme is the destination's business.
+    const href = /^www\./iu.test(raw) ? `https://${raw}` : raw;
+    const label = selected.replace(raw, ' ').replace(/\s+/gu, ' ').trim();
+    // A bare address keeps its own text as the label — as typed, without the scheme the destination needed.
+    const target = label.length === 0 ? raw : label;
     const inner = `[${target}](${href})`;
     return replace(inner, caret.start + inner.length);
   }

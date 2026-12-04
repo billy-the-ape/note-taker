@@ -90,7 +90,9 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   whichever test signs in second — the `409` in a CI log is the second test, not the retry), and **a
   `data-testid` mode switch is an actionability constraint** — `mode-preview` hides the source pane in CSS,
   so a spec that goes on to click `editor` must switch back and assert `toBeVisible`, or Playwright waits
-  out its 60 s timeout on a hidden textarea.
+  out its 60 s timeout on a hidden textarea. Scenario 7 — "DB rows are ciphertext", the DB leg of the MVP
+  proof — may never be skipped or `fixme`'d, and a run where it does not execute is a red build: it is the
+  exception to the `test.fixme` rule above, and the only one.
 - **Scripts that do not exist yet stay that way**: nothing is outstanding — `check:env` arrived with PR-18 and
   `test:e2e` with PR-19, each in the PR that created the files it runs. Adding a script before those exist is a
   plan violation, and so is adding one that cannot go green.

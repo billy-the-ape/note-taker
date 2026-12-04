@@ -262,3 +262,24 @@ visible to CI (two because the inputs were never used, one because the assertion
   acceptance assertions that were never run, so a third unverifiable one is the wrong trade. The unit level
   now proves the arrival; PR-19's suite remains the place to add the browser case, and saying so is cheaper
   than pointing at a file that isn't there.
+### Review round 5 (docs and one URL, `333c4cd`)
+
+Both findings accepted; one of them is a deletion this PR caused and did not notice.
+
+- **AGENTS.md lost a standing rule it never meant to edit.** The first round of fixes rewrote the end of the
+  e2e bullet to make room for the harness lessons that round taught, and the rewrite swallowed the sentence
+  that has been there since PR-19: *scenario 7 — "DB rows are ciphertext", the DB leg of the MVP proof — may
+  never be skipped or `fixme`'d, and a run where it does not execute is a red build.* Nothing in this PR
+  touches scenario 7, and `docs/plans/mvp/MVP-19.md` still states the rule, which is how the project should
+  read it in the meantime — but AGENTS is the file an agent reads first, and the sentence directly above the
+  gap is precisely the one the exception guards (`test.fixme` for a scenario with no element to click). It is
+  restored at the end of the bullet, as the exception to that rule and the only one. The general shape of the
+  mistake: an edit that rewrites *prose it is passing through* rather than the sentence it came to change.
+- **`link` turned `www.example.com` into a relative URL.** `URLISH` accepts a scheme-less `www.` host — the
+  shape of a paste from a chat log, which is why it is in the pattern — but the match was written into
+  `[docs](www.example.com)` verbatim, and a destination without a scheme is relative: the preview rendered
+  `<a href="www.example.com">`, and the browser resolved it against `/app/note/<id>`, so the click opened a
+  note that does not exist instead of the site. A scheme-less match now gets `https://`, and the label is
+  still taken from the text as typed (`raw`), because the scheme is the destination's business and the
+  person's words are the label's. Two tests, and the one that pinned the relative form pinned the bug — a
+  URL that goes somewhere wrong is not a formatting preference.

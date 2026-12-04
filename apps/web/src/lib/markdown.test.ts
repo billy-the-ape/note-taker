@@ -464,10 +464,28 @@ describe('links', () => {
     expect(applied.text).toBe('see [Example](https://example.com) today');
   });
 
-  it('accepts a www address as the target half of a selection', () => {
+  it('gives a www address a scheme, because a destination without one is relative', () => {
+    // This case used to pin `[docs](www.example.com)`, which is the bug: Markdown reads a scheme-less
+    // destination as a *relative* URL, so the preview rendered `<a href="www.example.com">` and the browser
+    // resolved it against `/app/note/<id>` — the click opened a note that does not exist instead of the
+    // site. A test can assert a wrong URL and be green forever; this one asserts the destination is absolute.
     const text = 'www.example.com docs';
     const applied = run(link, text, caretOf(text, 'www.example.com docs'));
-    expect(applied.text).toBe('[docs](www.example.com)');
+    expect(applied.text).toBe('[docs](https://www.example.com)');
+    expect(applied.text.match(/\(([^)]*)\)/u)?.[1]).toMatch(/^https:\/\//u);
+  });
+
+  it('keeps the www address in the label exactly as it was typed', () => {
+    // The scheme belongs to the destination. Relabelling the link "https://www.example.com" is the
+    // transform rewriting a person's text to fix its own output, and a link label is the text they read.
+    const text = 'www.example.com';
+    const applied = run(link, text, { start: 0, end: text.length });
+    expect(applied.text).toBe('[www.example.com](https://www.example.com)');
+    // …and an address that already arrived with a scheme is left exactly as it is, in either half.
+    const absolute = 'visit https://example.com/a?b=1 now';
+    expect(run(link, absolute, caretOf(absolute, 'https://example.com/a?b=1')).text).toBe(
+      'visit [https://example.com/a?b=1](https://example.com/a?b=1) now',
+    );
   });
 });
 

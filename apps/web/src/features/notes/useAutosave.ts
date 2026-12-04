@@ -37,7 +37,7 @@ import {
   type FlushOutcome,
 } from '../../lib/autosave';
 import { clearDraftIf, createDraftMirror, draftNeedsRestore, readDraft } from '../../lib/draft';
-import { TREE_KEY_PREFIX } from '../../lib/queryClient';
+import { invalidateSearches, TREE_KEY_PREFIX } from '../../lib/queryClient';
 import { autosaveFlag, settingsOptions } from '../settings/settings.api';
 import { createContentSaver, createNoteFromBuffer, syncSavedNote } from './note.mutations';
 
@@ -274,8 +274,11 @@ export function useAutosave(options: UseAutosaveOptions): UseAutosaveResult {
     // (§6's rule, unchanged).
     machine.adopt(created.content, created.version);
     // A new row belongs in the sidebar, so this invalidation is a real refetch and not a `refetchType:
-    // 'none'` marking.
+    // 'none'` marking. The searches owe the rescued text the same real refetch (PR-17): this row is new *and*
+    // full of the words the person was searching for in the note that just died, and a rare path can afford
+    // the request.
     await client.invalidateQueries({ queryKey: TREE_KEY_PREFIX });
+    await invalidateSearches(client);
     return created;
   }, [client, folderId, id, machine]);
 

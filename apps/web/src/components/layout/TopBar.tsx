@@ -13,25 +13,50 @@
  * `/welcome` and PR-19's e2e suite keeps using: the criterion it proves ("logout really ended the session") is
  * the same criterion, only one route deeper.
  *
- * PR-17's search box goes in the middle of this bar. It is not here now because a disabled input that does
- * nothing is a promise the app cannot keep, and §7 puts search in PR-17.
+ * PR-17's search entry goes in the middle of this bar: a link to `/app/search`, focused by the shell's
+ * `Ctrl/Cmd+K`. It is a **link** and not a box on purpose (§5 of that brief) — the MVP has no command palette
+ * (backlog PR-26), so the chord's whole job is to move the caret to a page that can take a query, and a link is
+ * the thing you `Enter` into that page. The chord itself is `features/search/useSearchChord.ts`, mounted here
+ * because this file owns the element it focuses; the rule it obeys (never take the caret from a text control,
+ * which is how PR-13's editor keeps its own `Ctrl/Cmd+K` for link insertion) is that file's argument to make.
  */
 
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { failureMessage } from '../../features/auth/auth.api';
 import { useSession } from '../../features/auth/useSession';
+import { useSearchChord } from '../../features/search/useSearchChord';
 import { Button } from '../ui/Button';
 import { FormMessage } from '../ui/Field';
 import { useToast } from '../ui/Toast';
 import { ThemeToggle } from './ThemeToggle';
+
+/**
+ * The chord's name, as this platform spells it.
+ *
+ * `⌘K` on the machines that have a Command key and `Ctrl K` on the ones that do not, because a hint naming a
+ * key this keyboard does not have is worse than no hint. It reads the user agent rather than the operating
+ * system, because that is the only thing a page is handed; the caller may pass the string it wants checked,
+ * which is what makes both answers testable without a browser.
+ */
+export function searchChordLabel(userAgent: string = navigator.userAgent): string {
+  return /Mac|iPhone|iPad|iPod/u.test(userAgent) ? '⌘K' : 'Ctrl K';
+}
+
+/** The `data-testid` PR-17 §4 pins, and the element the chord focuses. */
+export const TOPBAR_SEARCH_TEST_ID = 'topbar-search';
 
 export function TopBar() {
   const { user, signOut } = useSession();
   const { toast } = useToast();
   const [signingOut, setSigningOut] = useState(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
+  // The chord's target. A ref rather than an `id` lookup because the shell has one of these and it is the
+  // component that knows which one.
+  const searchLink = useRef<HTMLAnchorElement | null>(null);
+  useSearchChord(searchLink);
+  const chordLabel = searchChordLabel();
 
   async function onSignOut(): Promise<void> {
     setSigningOut(true);
@@ -60,6 +85,21 @@ export function TopBar() {
         data-testid="brand-link"
       >
         Note Taker
+      </Link>
+      {/* The search entry: a link, so `Enter` is the navigation and the chord has nothing else to decide.
+          PR-19's suite can also reach the page by clicking this, which is the point of a visible entry rather
+          than a keyboard-only one. */}
+      <Link
+        ref={searchLink}
+        to="/app/search"
+        className="flex items-center gap-2 rounded-md border border-line bg-paper px-2 py-1 text-sm text-ink-muted
+          hover:border-brand hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        data-testid={TOPBAR_SEARCH_TEST_ID}
+      >
+        <span>Search</span>
+        <kbd className="rounded border border-line bg-surface px-1 font-mono text-[10px] text-ink-muted">
+          {chordLabel}
+        </kbd>
       </Link>
       <span className="flex-1" />
       {user === null ? (

@@ -21,7 +21,7 @@ import { type NoteWithContent, noteWithContentSchema, ROUTES } from '@note-taker
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { SaveCall, SavedNote, SaveFn } from '../../lib/autosave';
-import { queryKeys, TREE_KEY_PREFIX } from '../../lib/queryClient';
+import { invalidateSearches, queryKeys, TREE_KEY_PREFIX } from '../../lib/queryClient';
 
 /** The body of §9.2 #18, spelled once. */
 export interface ContentWrite {
@@ -113,6 +113,9 @@ export interface ContentSaverOptions {
 export function syncSavedNote(client: QueryClient, id: string, note: NoteWithContent): void {
   client.setQueryData<NoteWithContent>(queryKeys.note(id), note);
   void client.invalidateQueries({ queryKey: TREE_KEY_PREFIX, refetchType: 'none' });
+  // Same debt, same discount (PR-17): the saved body is what a snippet quotes, so every result list just became
+  // a possibly-out-of-date quotation of it — marked, not refetched, for the same reason the tree is.
+  void invalidateSearches(client, 'none');
 }
 
 export function createContentSaver(id: string, options: ContentSaverOptions = {}): SaveFn {

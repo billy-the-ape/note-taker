@@ -5,11 +5,15 @@
  * rather than eyeballed: a prefix that stopped matching its keys would silently leave a stale tree on
  * screen after every rename.
  */
+
+import type { QueryClient } from '@tanstack/react-query';
+import { QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from './api';
 import {
   createQueryClient,
+  invalidateSearches,
   NOTE_KEY_PREFIX,
   queryKeys,
   shouldRetryQuery,
@@ -62,6 +66,102 @@ describe('the cache keys of §5', () => {
     // …and a different note is a different entry.
     await client.fetchQuery({ queryKey: queryKeys.note('note-2'), queryFn: async () => ({ id: 'note-2' }) });
     expect(calls).toBe(1);
+  });
+});
+
+describe('invalidateSearches (PR-17)', () => {
+  /** Whether the cache holds that entry as *needing* a read — the state `refetchType: 'none'` leaves behind. */
+  function isInvalidated(client: QueryClient, key: readonly unknown[]): boolean {
+    return client.getQueryCache().find({ queryKey: key as never })?.state.isInvalidated === true;
+  }
+
+  /**
+   * A client holding two result lists and a tree, each counting its own reads.
+   *
+   * `prefetchQuery` rather than a mounted observer, because the case this helper exists for is "the search page
+   * is *not* mounted": a rename in the sidebar has to make a stored answer untrue whether or not anybody is
+   * looking at it, and that is a property of the cache rather than of a component. The observer is added by the
+   * test that needs it.
+   */
+  async function seeded() {
+    const client = createQueryClient();
+    const counts = { searches: 0, trees: 0 };
+    const searchFn = async (): Promise<{ readonly results: readonly [] }> => {
+      counts.searches += 1;
+      return { results: [] };
+    };
+    await client.prefetchQuery({ queryKey: queryKeys.search('user-1', 'plan'), queryFn: searchFn });
+    await client.prefetchQuery({ queryKey: queryKeys.search('user-1', 'cafe'), queryFn: searchFn });
+    await client.prefetchQuery({
+      queryKey: queryKeys.tree('user-1'),
+      queryFn: async () => {
+        counts.trees += 1;
+        return { folders: [], notes: [] };
+      },
+    });
+    expect([counts.searches, counts.trees]).toEqual([2, 1]);
+    return { client, counts, searchFn };
+  }
+
+  /** `useQuery` from the outside: one mounted result list, which is what makes a query *active*. */
+  function mount(client: QueryClient, queryFn: () => Promise<unknown>, query: string) {
+    const observer = new QueryObserver(client, { queryKey: queryKeys.search('user-1', query), queryFn });
+    return { observer, stop: observer.subscribe(() => {}) };
+  }
+
+  it('re-reads the list that is on screen, and marks every other one it has ever kept', async () => {
+    const { client, counts, searchFn } = await seeded();
+    // One list is mounted — the search page, i.e. an active observer. Mounting a *fresh* entry costs nothing,
+    // which is the same 30 s of freshness the rest of the app runs on.
+    const { stop } = mount(client, searchFn, 'plan');
+    try {
+      expect(counts.searches).toBe(2);
+
+      await invalidateSearches(client);
+
+      // The mounted list is re-read: a row on screen must not go on quoting a note this mutation renamed,
+      // deleted, or just gave a new body.
+      expect(counts.searches).toBe(3);
+      expect(isInvalidated(client, queryKeys.search('user-1', 'plan'))).toBe(false);
+      // Every other stored query is only marked, which is the difference between one request per rename and one
+      // per query of the session — and the mark is real, so the next read of `café` is a request rather than the
+      // answer from before the rename.
+      expect(isInvalidated(client, queryKeys.search('user-1', 'cafe'))).toBe(true);
+      // The tree is not this helper's business: each mutation path invalidates it with its own `refetchType`,
+      // and a helper that swept the whole cache would have been the easier function to write and the harder one
+      // to reason about after a keystroke.
+      expect(counts.trees).toBe(1);
+      expect(isInvalidated(client, queryKeys.tree('user-1'))).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it('marks without re-reading when asked to, which is the discount autosave pays', async () => {
+    const { client, counts, searchFn } = await seeded();
+    const { stop } = mount(client, searchFn, 'plan');
+    try {
+      await invalidateSearches(client, 'none');
+
+      // Not even the mounted list is re-read: PR-14's save lands every debounce window, and a search nobody can
+      // see while a note is being edited is not worth a request per keystroke.
+      expect(counts.searches).toBe(2);
+      expect(counts.trees).toBe(1);
+      // Marked, though, which is the whole promise: the next read of `plan` is a real request rather than the
+      // paragraph this write replaced.
+      expect(isInvalidated(client, queryKeys.search('user-1', 'plan'))).toBe(true);
+      expect(isInvalidated(client, queryKeys.tree('user-1'))).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it('is the prefix the hook writes, so an invalidation cannot silently match nothing', () => {
+    // The failure mode of a prefix helper is silence: rename a note, invalidate `['search']`, and if the hook had
+    // keyed itself differently, every search would still be 30 s stale and no test would say so. The keys come
+    // from `queryKeys.search`, which is the one place `searchQueryKey` builds them from.
+    expect(queryKeys.search('user-1', 'plan')[0]).toBe('search');
+    expect(queryKeys.search('user-2', 'plan')[0]).toBe('search');
   });
 });
 

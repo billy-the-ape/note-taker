@@ -61,6 +61,40 @@ export const queryKeys = {
 export const TREE_KEY_PREFIX = ['tree'] as const;
 /** The prefix a versioned write invalidates. */
 export const NOTE_KEY_PREFIX = ['note'] as const;
+/** The prefix a *content* change invalidates (PR-17) — see {@link invalidateSearches}. */
+export const SEARCH_KEY_PREFIX = ['search'] as const;
+
+/**
+ * The filters `QueryClient.invalidateQueries` takes, spelled once so the two arms of the call agree with the
+ * compiler under `exactOptionalPropertyTypes`.
+ */
+type SearchInvalidation = NonNullable<Parameters<QueryClient['invalidateQueries']>[0]>;
+/** React Query's own name for "what to do about a query that matched", read from its own type. */
+type SearchRefetchType = NonNullable<SearchInvalidation['refetchType']>;
+
+/**
+ * Mark every stored result list stale, because something just changed what the corpus says (PR-17).
+ *
+ * A search entry is 30 s fresh by default, and that is the right number for the thing it caches *while you
+ * look at it*: the corpus of one's own notes does not move on its own. What it cannot survive is a mutation
+ * in this same tab. A rename, a move, a delete, a saved body or a new note makes an entry about `plan` untrue
+ * — a row with the old name, a row that 404s when clicked, or a row that is missing — and none of those facts
+ * belongs to a particular `q`, which is why the invalidation is by prefix rather than per query, and why it
+ * sits beside the tree invalidation that every one of those paths already does.
+ *
+ * React Query's own default applies: whatever is **on screen** is re-read, everything else is only marked, so
+ * the cost of a rename is one request and not one per query anybody typed this session. `'none'` is available
+ * for the callers that must not be chatty — PR-14's autosave lands every debounce window, and marking a list
+ * nobody is looking at is all a keystroke owes it, because the search page is not mounted while a note is being
+ * edited and the next read of any query revalidates.
+ */
+export function invalidateSearches(client: QueryClient, refetchType?: SearchRefetchType): Promise<void> {
+  // Spelled as a statement rather than as a spread, because `exactOptionalPropertyTypes` is on: "absent" and
+  // "present and undefined" are different types here, and passing the second would be a lie about intent.
+  const filters: SearchInvalidation = { queryKey: SEARCH_KEY_PREFIX };
+  if (refetchType !== undefined) filters.refetchType = refetchType;
+  return client.invalidateQueries(filters).then(() => undefined);
+}
 
 /**
  * A `4xx` from the API will still be true on the second attempt: the session is gone, the name is

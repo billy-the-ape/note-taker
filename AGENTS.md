@@ -475,8 +475,18 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   ways in `search-page.test.tsx`, including the back-from-a-result case). `routes/app/search.tsx`'s
   `validateSearch` never trims, truncates or refuses a length: the trim belongs to the request (`trimmedQuery` is
   both the key and the wire, so `plan` and `plan  ` are one entry) and to the server, and the length rule is the
-  server's, so a `?q=` over `SEARCH_QUERY_MAX_LENGTH` has to open the **error** state with the server's own
-  sentence rather than a redirect or a silent "no results". Blank is the exception the UI owns —
+  server's, so a `?q=` over `SEARCH_QUERY_MAX_LENGTH` has to reach the server and open the **error** state rather
+  than a redirect or a silent "no results" — and the sentence it shows is the envelope's `details[]` entry naming
+  `q`, not the top-level `message`: `API_ERROR_MESSAGES.VALIDATION` is a *constant* ('the request body is not
+  valid', shared with every body error, so it cannot name a field), which is why `searchFailureMessage` reads the
+  detail the way PR-07's credential forms read theirs (`fieldErrorsFromDetails`). Do not "simplify" that back to
+  `failureMessage()`, and do not fix a fake by moving the specific words to the top level: `test/searchApi.ts`
+  answers by parsing with `searchQuerySchema` itself and mapping the issues as `error-handler.ts`'s `detailsFrom()`
+  does, so a fake cannot invent a sentence the endpoint does not send. What `validateSearch` *does* do is turn a
+  scalar back into the string the route promised, because the router's default codec is JSON: the app's own writes
+  are quoted (`?q=%222024%22`) but a hand-typed or bookmarked `?q=2024` arrives as the **number**, and a year is a
+  word somebody searches for — dropping it answers a shareable link with the empty state, and passing it on is a
+  `TypeError` on `trim`. Blank is the exception the UI owns —
   `searchQuerySchema` refuses a blank `q`, so a blank query is never sent at all and `search-empty` is a state and
   not a failure. §6's three states are `search-empty` / `search-no-results` / `search-error` (with
   `search-loading` for the in-flight one), and PR-16's rule applies to a list exactly as it applies to a form:
@@ -492,8 +502,28 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   order, on one character — NFD and the mark-strip before the case fold, so `İ` lands on `i` instead of the
   two-unit `i̇` `toLowerCase()` alone would return, and an index stays an index). Segments are keyed by `at`, not by
   the map index, because the first match moves on every keystroke and every segment behind it changes name with
-  it. Empty and unmatched text comes back as one plain segment (and empty text as none), which is why the component
-  has no "no match" case to keep correct.
+  it. An empty query or unmatched text comes back as one plain segment (and empty text as none), which is why the
+  component has no "no match" case to keep correct.
+- **The list's keyboard answers to the caret, and `Enter` means "now"** (PR-17): ↑ ↓ move *DOM focus* (no combobox,
+  no `aria-activedescendant`), so the input's `onFocus` clears the active row. That is not cosmetic: the row index
+  is a position, and a caret moved by `Shift+Tab`, a click, or a browser restoring focus makes an index left over
+  from the arrows a lie — `Enter` in the box answers as if a row were still active, and `↓` starts from a row
+  nobody is on (one row and the same-value `setState` never re-focuses anything, so the key appears dead). The
+  second rule is about the debounce: the rows on screen belong to `?q=`, which lags the keystrokes, so `Enter`
+  while the box and the address bar disagree spends the pending write and runs **that** search immediately instead
+  of opening the top hit of the shorter query (whose rows may not contain one answer to the longer text); once the
+  two agree, `Enter` opens the top-ranked hit, because the ranking is the server's (§9.2 #21).
+- **A search entry is invalidated with the tree, not on its own** (PR-17): `['search', userId, q]` carries the
+  client's 30 s of freshness, and every mutation that changes what the corpus says — `tree.mutations.ts` (rename,
+  move, delete), `new-note.ts`, `note.mutations.ts`'s `syncSavedNote`, `useAutosave.ts`'s `saveAsNewNote` — calls
+  `invalidateSearches()` (`lib/queryClient.ts`) beside its own tree invalidation, by prefix because a rename is a
+  fact about every query rather than about one `q`. React Query's default re-reads only what is on screen and marks
+  the rest, and `'none'` — mark, do not re-read — is what the two paths that land every debounce window pass
+  (autosave's save, a create from a dialog still open), which is the same discount those paths already pay for the
+  tree. A new mutation path that skips this is a stale name, a snippet quoting a paragraph that no longer exists,
+  or a row that 404s on click, for up to 30 s; `queryClient.test.ts` pins both discounts and
+  `search-page.test.tsx` proves the user-visible half by renaming a note from the sidebar **while the list is
+  showing it**.
 - **`Ctrl/Cmd+K` is editor-scoped against shell-scoped, and both directions are asserted** (PR-17): the chord
   focuses `TopBar`'s search **link** (a command palette is backlog PR-26, so the chord is one link and the `Enter`
   after it), and it never takes the caret out of a note. Two mechanisms, deliberately: PR-13's `stopPropagation()`
@@ -509,8 +539,9 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   `GET /api/search` from the *same* `TreeServer` the tree routes answer from — the notes, the folders and the note
   bodies (`TreeServer.noteContent`) — applying the endpoint's own rules (the trimmed query as a substring, name
   hits ranked above content hits, `folderPath` `/`-joined and `""` at the root, `snippet` a code-point window of
-  the plaintext and `""` when the match was not in a body, ≤25 rows, and `400 VALIDATION` for the queries
-  `searchQuerySchema` refuses, which is what makes the over-long-query error state testable instead of asserted).
+  the plaintext and `""` when the match was not in a body, ≤25 rows, and the real `400 VALIDATION` envelope for
+  the queries `searchQuerySchema` refuses — built by parsing with that schema and mapping its issues, which is what
+  makes the over-long-query error state testable instead of asserted).
   A table of literal results would let a client test pass while the client asked for the wrong notes, ranked them
   itself, or drew a breadcrumb from the wrong place. `Installation.routes` is how a boot gets it
   (`{ 'GET /api/search': search.stub }`, keyed without a query string because `fakeApi` keys by path), the entry

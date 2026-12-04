@@ -289,6 +289,10 @@ describe('syncSavedNote', () => {
 
     expect(client.getQueryData(queryKeys.note(NOTE_ID))).toMatchObject({ version: 8 });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tree'], refetchType: 'none' });
+    // PR-17: a saved body is what a result list quotes, so every stored search is marked in the same breath and
+    // with the same discount. Without this line a search opened within the 30 s of freshness would keep showing
+    // the paragraph this write replaced.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['search'], refetchType: 'none' });
     // `refetchType: 'none'` is the whole story: autosave fires every debounce window, and a tree
     // refetch behind each one is a sidebar that never stops asking.
     await Promise.resolve();

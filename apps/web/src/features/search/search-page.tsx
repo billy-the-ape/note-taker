@@ -36,25 +36,40 @@
  *
  * A query **longer** than `SEARCH_QUERY_MAX_LENGTH` is left to the server on purpose. The brief's example
  * error state is exactly that case, and the client's answer to it is the interesting one: the request is sent,
- * `400 VALIDATION` comes back with the server's own sentence naming `q`, and it renders as the error state
- * rather than as "no results" — which it would be, silently, if anything here trimmed or truncated the query
- * on the way out. (Trailing whitespace is the one exception, and it is the server's own trim: `searchQuerySchema`
- * trims, so a query of spaces would be a `400` about a box that looks empty. Blank-in, blank-out.)
+ * `400 VALIDATION` comes back, and it renders as the error state rather than as "no results" — which it would
+ * be, silently, if anything here trimmed or truncated the query on the way out. What that state *says* is the
+ * half a test fake can quietly get wrong: the envelope's top-level `message` is the contract's fixed string
+ * ('the request body is not valid' — the shape is shared with every body error, so it cannot name the field),
+ * and the sentence about `q` is in `details[]`. `searchFailureMessage` reads the detail, the way PR-07's
+ * credential forms read theirs (`fieldErrorsFromDetails`), and falls back to the generic message when the
+ * server named no field. (Trailing whitespace is the one exception to sending what the box said, and it is the
+ * server's own trim: `searchQuerySchema` trims, so a query of spaces would be a `400` about a box that looks
+ * empty. Blank-in, blank-out.)
  *
- * ## 4. Keyboard selection is DOM focus, not a combobox
+ * ## 4. Keyboard selection is DOM focus, not a combobox — and `Enter` means "now"
  *
  * ↑ ↓ move the focus between the input and real buttons, and `Enter` is `Enter`. There is no popup and no
  * `aria-activedescendant`, so there is no `role="listbox"` to keep coherent: what a screen reader hears is a
  * list of buttons with names and locations, and the arrow keys are a shortcut on top of that rather than the
- * only way through it. `Enter` in the box opens the top-ranked hit, because the ranking is the server's
- * (§9.2 #21) and after typing, the top row is the answer to "which one did they mean".
+ * only way through it.
+ *
+ * Two rules keep that honest, and neither is about an index. **The box owns the cursor:** the input's
+ * `onFocus` clears the active row, because the row you were about to press is not the row you are on once the
+ * caret has moved by `Shift+Tab`, by a click, or by a browser restoring focus — and a stale index makes `↓`
+ * skip a row or freeze it (the same-value `setState` never re-focuses anything) and makes `Enter` in the box
+ * answer as if a row were still active. **`Enter` means the query in the box, not the query on the wire:** the
+ * rows on screen belong to `?q=`, which lags the keystrokes by §2's debounce, so while the two disagree `Enter`
+ * spends the pending write and runs *this* search immediately rather than opening the top hit of the previous
+ * one (whose rows may not even contain an answer to the text in the box). Once they agree, `Enter` opens the
+ * top-ranked hit, because the ranking is the server's (§9.2 #21) and after a pause the top row is the answer to
+ * "which one did they mean".
  */
 import type { SearchResult } from '@note-taker/contracts';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 
-import { failureMessage } from '../auth/auth.api';
 import { ROOT_LABEL } from '../tree/tree.selectors';
+import { searchFailureMessage } from './search.api';
 import { trimmedQuery, useSearchResults } from './search.queries';
 import { SearchResults } from './search-results';
 
@@ -94,26 +109,45 @@ export function SearchPage({ onOpenNote }: { readonly onOpenNote: (result: Searc
     setDraft(urlQuery);
   }, [urlQuery]);
 
-  // 2. Debounce the write, and therefore the request. `draft === written.current` is the quiet case as well as
-  //    the finished one: a mount at `?q=plan` has nothing pending and must not schedule a navigation to the URL
-  //    it is already on.
-  useEffect(() => {
-    if (draft === written.current) return;
-    const timer = setTimeout(() => {
-      written.current = draft;
+  // The one way this component moves the address bar, so the debounce and `Enter` cannot grow two ideas of what
+  // a write looks like. `replace`, or undo walks through `p`, `pl`, `pla` … instead of out of the page.
+  const write = useCallback(
+    (value: string): void => {
+      written.current = value;
       void navigate({
         to: '/app/search',
-        // `replace`, or undo walks through `p`, `pl`, `pla` … instead of out of the page.
         replace: true,
         // An emptied box drops the parameter rather than sending `?q=`, so the URL of "nothing searched for"
         // is the URL of "nothing searched for". Spelled as a spread rather than as `q: undefined` because
         // `exactOptionalPropertyTypes` makes "absent" and "present and undefined" different things, and the
-        // address bar should only ever see the one it means.
-        search: draft.length === 0 ? {} : { q: draft },
+        // address bar should only ever see the one it means. A box of only spaces is that same box emptied:
+        // `searchQuerySchema` refuses it, and the state it renders is the empty one.
+        search: trimmedQuery(value).length === 0 ? {} : { q: value },
       });
+    },
+    [navigate],
+  );
+
+  // 2. Debounce the write, and therefore the request. `draft === written.current` is the quiet case as well as
+  //    the finished one: a mount at `?q=plan` has nothing pending and must not schedule a navigation to the URL
+  //    it is already on.
+  //
+  // The timer is kept in a ref so a key can spend it: `Enter` is a person saying "now", and a debounce that
+  // outlived that key would make them wait — or, worse, leave a handler free to open a row of the query before.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (draft === written.current) return;
+    const timer = setTimeout(() => {
+      pending.current = null;
+      write(draft);
     }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [draft, navigate]);
+    pending.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (pending.current === timer) pending.current = null;
+    };
+  }, [draft, write]);
 
   const search = useSearchResults(urlQuery);
   const results = search.data?.results ?? [];
@@ -164,10 +198,26 @@ export function SearchPage({ onOpenNote }: { readonly onOpenNote: (result: Searc
       setActiveRow(activeRow - 1);
       return;
     }
-    // `Enter` on a row is the row's own — a focused button is a click. This is the *box*: open the top hit.
+    // `Enter` on a row is the row's own — a focused button is a click. This is the *box*, and the box has two
+    // things it can mean (§4): "run the search I have just typed", while its text and the address bar disagree,
+    // and "open the top hit" once they agree. Opening a row of the *previous* query is neither, and it is the
+    // bug a debounce-sized window makes easy to ship: those rows are the server's answer to a shorter text.
     if (event.key === 'Enter') {
-      if (activeRow !== null || results.length === 0) return;
+      if (activeRow !== null) return;
       if (event.target !== inputRef.current) return;
+      if (trimmedQuery(draft) !== trimmed) {
+        event.preventDefault();
+        // Spend the debounce rather than race it. The `!== null` test is defensive — while the box is ahead of
+        // the URL there is normally a timer — but a handler that cleared nothing or cleared twice would be a
+        // second navigation waiting 250 ms later, and this one line is cheaper than proving the invariant.
+        if (pending.current !== null) {
+          clearTimeout(pending.current);
+          pending.current = null;
+        }
+        write(draft);
+        return;
+      }
+      if (results.length === 0) return;
       event.preventDefault();
       openRow(0);
     }
@@ -196,13 +246,19 @@ export function SearchPage({ onOpenNote }: { readonly onOpenNote: (result: Searc
           spellCheck={false}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
+          onFocus={() => {
+            // The caret is the keyboard's position, so wherever it goes, the row index goes with it — including
+            // when it moves by `Shift+Tab` or a click rather than by ↑. See the header's §4: a stale index makes
+            // ↓ skip or freeze and makes `Enter` in the box a no-op.
+            setActiveRow(null);
+          }}
           className="h-10 w-full max-w-xl rounded-md border border-line bg-surface px-3 text-base text-ink
             placeholder:text-ink-muted placeholder:opacity-70 focus:outline-none focus:ring-2 focus:ring-brand
             focus:ring-offset-1 focus:ring-offset-paper"
         />
         <p className="text-sm text-ink-muted" data-testid="search-hint">
           A whole phrase, matched inside names, folder paths and note text. Arrow keys move through the
-          results, and Enter in the box opens the top one.
+          results, and Enter runs the search — once it has settled, it opens the top one.
         </p>
       </header>
 
@@ -218,7 +274,7 @@ export function SearchPage({ onOpenNote }: { readonly onOpenNote: (result: Searc
         <div className="max-w-xl" data-testid="search-error">
           <h2 className="text-lg font-semibold text-ink">The search did not come back</h2>
           <p className="mt-1 text-sm text-danger" data-testid="search-error-message">
-            {failureMessage(search.error)}
+            {searchFailureMessage(search.error)}
           </p>
           <p className="mt-2 text-sm text-ink-muted">
             Nothing of yours is lost: this is the reading that failed.
@@ -253,7 +309,7 @@ export function SearchPage({ onOpenNote }: { readonly onOpenNote: (result: Searc
               silently-stale case that file names. */}
           {search.isError ? (
             <p className="text-sm text-danger" data-testid="search-refresh-error" role="status">
-              The results below may be out of date: {failureMessage(search.error)}
+              The results below may be out of date: {searchFailureMessage(search.error)}
             </p>
           ) : null}
           <p className="text-sm text-ink-muted" data-testid="search-count">

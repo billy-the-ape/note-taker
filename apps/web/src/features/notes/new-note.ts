@@ -31,7 +31,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 
 import { api } from '../../lib/api';
 import { newNoteBaseName, stripMd } from '../../lib/name';
-import { queryKeys, TREE_KEY_PREFIX } from '../../lib/queryClient';
+import { invalidateSearches, queryKeys, TREE_KEY_PREFIX } from '../../lib/queryClient';
 
 /** What the dialog knows before there is a note: a name without its extension, and a folder or the root. */
 export interface NewNoteRequest {
@@ -164,6 +164,11 @@ export function useCreateNoteMutation(userId: string | null) {
       client.setQueryData(queryKeys.note(note.id), note);
       addNoteToTreeCache(client, userId, note);
       void client.invalidateQueries({ queryKey: TREE_KEY_PREFIX, refetchType: 'none' });
+      // A new note is a new answer to some query (PR-17), but this callback's rule is the one it already had for
+      // the tree: mark, do not refetch under a dialog that is still open. Nothing on screen is wrong — the row
+      // the dialog just made is an empty `new-file-…`, which is not what the list under it was asked for — and
+      // the next read of any query revalidates.
+      void invalidateSearches(client, 'none');
     },
   });
 }

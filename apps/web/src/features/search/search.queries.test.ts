@@ -14,12 +14,19 @@
  * * **The fetcher sends the trimmed query, with the signal it was handed.** The trimming is what makes the cache
  *   key and the wire agree (three spellings of `plan` are one entry and one request), and the signal is the one
  *   reason a superseded search can be cancelled rather than left to arrive.
+ *
+ * The fourth group here is not about the cache but about the same transport: **which of the envelope's two
+ * sentences the error state shows.** It lives here because it is the other half of reading a response, because
+ * the answer is a table rather than a render, and because the page-level version of the same assertion
+ * (`search-page.test.tsx`, over-long query) can only ever see one of its rows.
  */
+import { API_ERROR_MESSAGES } from '@note-taker/contracts';
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 
-import type { ApiClient } from '../../lib/api';
-import { fetchSearch } from './search.api';
+import { type ApiClient, ApiError } from '../../lib/api';
+import { failureMessage } from '../auth/auth.api';
+import { fetchSearch, searchFailureMessage } from './search.api';
 import { searchOptions, searchQueryKey, trimmedQuery, useSearchResults } from './search.queries';
 
 /** One recorded call of the injected client: what it asked for, and what it could cancel. */
@@ -102,5 +109,57 @@ describe('when a search is worth asking for', () => {
     // whole subject, and what this file is protecting is the one place a later PR could quietly add a second
     // fetch path for the same endpoint.
     expect(typeof useSearchResults).toBe('function');
+  });
+});
+
+describe('the sentence shown for a failed search', () => {
+  /** The envelope `mapError()` answers a bad request with: one fixed message, one detail per field. */
+  function validation(details?: readonly { readonly path: string; readonly message: string }[]): ApiError {
+    return new ApiError({
+      status: 400,
+      code: 'VALIDATION',
+      message: API_ERROR_MESSAGES.VALIDATION,
+      ...(details === undefined ? {} : { details }),
+    });
+  }
+
+  it('names the field the server named, which the envelope’s top level cannot', () => {
+    // The whole reason `searchFailureMessage` exists: `API_ERROR_MESSAGES.VALIDATION` is a constant, shared with
+    // every body error in the API, so a page that stopped at `failureMessage()` would tell somebody whose query
+    // was 201 characters long that "the request body is not valid". The words that help are in `details[]`, and
+    // they are the contract schema's own — which is what `test/searchApi.ts` answers with, by parsing with
+    // `searchQuerySchema` instead of restating it.
+    const error = validation([{ path: 'q', message: 'Too big: expected string to have <=200 characters' }]);
+    expect(searchFailureMessage(error)).toBe('Too big: expected string to have <=200 characters');
+  });
+
+  it('falls back to the envelope’s own message when the server named no field', () => {
+    expect(searchFailureMessage(validation())).toBe(API_ERROR_MESSAGES.VALIDATION);
+    expect(searchFailureMessage(validation([]))).toBe(API_ERROR_MESSAGES.VALIDATION);
+    // A sentence about `limit` is not an answer about the search box. Rendering it would be the same guess in
+    // the other direction, and the generic message is the honest one.
+    expect(
+      searchFailureMessage(validation([{ path: 'limit', message: 'Expected number, received nan' }])),
+    ).toBe(API_ERROR_MESSAGES.VALIDATION);
+  });
+
+  it('reads no details for a code whose message is already written for the person', () => {
+    // docs/API.md: a `401`'s message is the sentence ("your session has expired"), and a stray detail would
+    // replace it with a sentence about syntax.
+    const error = new ApiError({
+      status: 401,
+      code: 'UNAUTHORIZED',
+      message: 'your session has expired',
+      details: [{ path: 'q', message: 'Too big: expected string to have <=200 characters' }],
+    });
+    expect(searchFailureMessage(error)).toBe('your session has expired');
+  });
+
+  it('is never blank and never a stack when nothing answered', () => {
+    // The unreachable case belongs to `failureMessage`, and this file pins that `searchFailureMessage` did not
+    // invent a second answer for it.
+    const dead = new TypeError('fetch failed');
+    expect(searchFailureMessage(dead)).toBe(failureMessage(dead));
+    expect(searchFailureMessage(undefined)).toBe(failureMessage(undefined));
   });
 });

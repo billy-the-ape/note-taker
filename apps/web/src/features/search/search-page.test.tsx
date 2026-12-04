@@ -24,7 +24,7 @@
  *   not one that a warm cache would have made redundant. That is also why each test boots its own app instead
  *   of a shared `beforeEach`.
  */
-import { ROUTES, type TreeResponse } from '@note-taker/contracts';
+import { API_ERROR_MESSAGES, ROUTES, type TreeResponse } from '@note-taker/contracts';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -208,6 +208,23 @@ describe('the query in the address bar', () => {
     expect(input().value).toBe('kangaroo');
   });
 
+  it('runs the search a shared link spells as a number', async () => {
+    // The one spelling the app never writes. Its own writes are quoted (`?q=%222024%22`) and come back as
+    // strings, but a `?q=2024` a person typed, bookmarked or copied out of a history entry is JSON-decoded by
+    // the router's codec into the number 2024 — and a year is a word somebody searches for. Before
+    // `validateSearch` read scalars as text this reached the page as a number, which is a `TypeError` on `trim`
+    // rather than the empty state a reviewer predicted; either way, §6's "loading a URL with `?q=` runs the
+    // search" is what is asserted here, on the input the router hands the route.
+    const { fake } = await bootSearch('/app/search?q=2024');
+
+    await waitFor(() => expect(searchUrls(fake)).toEqual(['/api/search?q=2024']));
+    expect(input().value).toBe('2024');
+    expect(screen.queryByTestId('search-empty')).toBeNull();
+    // Nothing in the fixture mentions 2024, so the honest answer is the no-results state naming the query — not
+    // an empty box, and not a crash where the list should be.
+    await waitFor(() => expect(screen.getByTestId('search-no-results').textContent).toContain('2024'));
+  });
+
   it('debounces 250 ms: five keystrokes in 200 ms are one request', async () => {
     const { app, fake } = await bootSearch();
     // §5's number, pinned rather than paraphrased: the two advances below are written against it, so the test
@@ -217,8 +234,10 @@ describe('the query in the address bar', () => {
     // nothing scheduled.
     vi.useFakeTimers();
 
+    // §6's criterion says *five* keystrokes, so this types five. Four would have made the sentence above a
+    // paraphrase of the brief rather than a description of the test.
     let typed = '';
-    for (const char of 'plan') {
+    for (const char of 'plans') {
       typed += char;
       fireEvent.change(input(), { target: { value: typed } });
     }
@@ -235,14 +254,77 @@ describe('the query in the address bar', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 10);
     });
-    expect(searchUrls(fake)).toEqual(['/api/search?q=plan']);
-    expect(app.router.state.location.search).toEqual({ q: 'plan' });
-    // The answer arrives on the same clock, so the list is not stranded on its loading state behind a timer.
-    expect(screen.getByTestId('search-results')).toBeTruthy();
+    expect(searchUrls(fake)).toEqual(['/api/search?q=plans']);
+    expect(app.router.state.location.search).toEqual({ q: 'plans' });
+    // The answer arrives on the same clock, so the page is not stranded on its loading state behind a timer —
+    // and it is the answer to the query that was sent, the whole five-character one.
+    expect(screen.getByTestId('search-no-results').textContent).toContain('plans');
   });
 });
 
 describe('a result', () => {
+  it('gives the keyboard back to the box when the caret goes back to it', async () => {
+    const { app, user } = await bootSearch('/app/search?q=plan');
+    await resultsShown();
+
+    input().focus();
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByTestId(`search-result-${N_PLAN}`));
+    expect(screen.getByTestId(`search-result-${N_PLAN}`).getAttribute('data-active')).toBe('true');
+
+    // Not ↑, which the page handles, but the two ways a browser actually moves the caret out of a list: a
+    // `Shift+Tab`, and a click on the field. Both used to leave the row index behind, which made the box answer
+    // to a position nobody was on: `Enter` did nothing at all, and `↓` started from the row you had left.
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(input());
+    expect(screen.getByTestId(`search-result-${N_PLAN}`).getAttribute('data-active')).toBe('false');
+
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByTestId(`search-result-${N_PLAN}`));
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/app/note/${N_PLAN}`));
+  });
+
+  it('runs the search the box is holding when Enter arrives early, and opens no stale row', async () => {
+    const { app, fake } = await bootSearch('/app/search?q=plan');
+    await resultsShown();
+    vi.useFakeTimers();
+
+    fireEvent.change(input(), { target: { value: 'planx' } });
+    act(() => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 50);
+    });
+    // The new text is not a search yet, and the rows on screen are the server's answer to `plan`.
+    expect(searchUrls(fake)).toEqual(['/api/search?q=plan']);
+    expect(app.router.state.location.search).toEqual({ q: 'plan' });
+
+    // `Enter` is the person saying "now", not "open the top row of `plan`" — those rows may not contain a single
+    // answer to `planx`, and opening one of them is a note that has nothing to do with what the box says.
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // A second `Enter` in the same breath — the timer is already spent, and the navigation has not committed, so
+    // the box is still ahead of the URL. Repeating the key must not schedule a second write of the same text.
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(searchUrls(fake)).toEqual(['/api/search?q=plan', '/api/search?q=planx']);
+    expect(app.router.state.location.search).toEqual({ q: 'planx' });
+    expect(app.router.state.location.pathname).toBe('/app/search');
+    // The pending debounce is spent, not merely joined: nothing navigates again 250 ms later, and the page ends
+    // on the answer to the query that was actually sent.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 10);
+    });
+    expect(searchUrls(fake)).toEqual(['/api/search?q=plan', '/api/search?q=planx']);
+    expect(screen.getByTestId('search-no-results').textContent).toContain('planx');
+  });
+
   it('opens the note it names', async () => {
     const { app, user } = await bootSearch('/app/search?q=plan');
     await resultsShown();
@@ -337,6 +419,19 @@ describe('the three answers', () => {
     await waitFor(() => expect(screen.getByTestId('search-count').textContent).toContain('2 notes'));
   });
 
+  it('opens nothing when the settled search has nothing to open', async () => {
+    // The other half of the box's `Enter`: no rows, no pending text, so the key belongs to the page and the page
+    // has no answer for it. Silently doing nothing is right; opening the top hit of *some* list would not be.
+    const { app, user } = await bootSearch('/app/search?q=kangaroo');
+    await waitFor(() => expect(screen.getByTestId('search-no-results')).toBeTruthy());
+
+    input().focus();
+    await user.keyboard('{Enter}');
+
+    expect(app.router.state.location.pathname).toBe('/app/search');
+    expect(screen.getByTestId('search-no-results')).toBeTruthy();
+  });
+
   it('renders the empty state as the state it is', async () => {
     await bootSearch('/app/search');
 
@@ -356,13 +451,22 @@ describe('the three answers', () => {
     expect(screen.queryByTestId('search-error')).toBeNull();
   });
 
-  it('renders the server’s answer to an over-long query as the error state, in the server’s words', async () => {
+  it('renders the server’s answer to an over-long query as the error state, naming the field', async () => {
     // §6's example. `SEARCH_QUERY_MAX_LENGTH` is 200, and the client sends the query rather than trimming it
     // into silence, so the state under test is the server's `400 VALIDATION` and not a client-side guess.
     await bootSearch(`/app/search?q=${'x'.repeat(201)}`);
     await waitFor(() => expect(screen.getByTestId('search-error')).toBeTruthy());
 
-    expect(screen.getByTestId('search-error-message').textContent).toContain('200 characters');
+    // The sentence has to come from `details[]`, and the assertion for that is the generic one: the envelope's
+    // top-level `message` is the contract's *fixed* string for a VALIDATION ('the request body is not valid' —
+    // one code covers a missing field, a 201-character query and a `limit` of `ten`), so a page that stopped at
+    // `failureMessage()` would render it here and this file would still have been green, because its fake used
+    // to put the specific words at the top level the way a fake invents them. The words asserted below are the
+    // contract schema's own (Zod's, verbatim): `test/searchApi.ts` answers by parsing with `searchQuerySchema`
+    // and mapping the issues the way `error-handler.ts` does, so nothing here is free to paraphrase the server.
+    const message = screen.getByTestId('search-error-message').textContent ?? '';
+    expect(message).toContain('200');
+    expect(message).not.toContain(API_ERROR_MESSAGES.VALIDATION);
     expect(screen.queryByTestId('search-no-results')).toBeNull();
     expect(screen.queryByTestId('search-empty')).toBeNull();
     expect(screen.queryByTestId('search-results')).toBeNull();
@@ -377,6 +481,36 @@ describe('the three answers', () => {
     await waitFor(() => expect(searchUrls(fake)).toHaveLength(2));
     // Still an error, because the same query is still too long — the retry is a request, not a fix.
     expect(screen.getByTestId('search-error')).toBeTruthy();
+  });
+});
+
+describe('the corpus changing under the list', () => {
+  it('re-reads a result list when a note it is showing is renamed in the sidebar', async () => {
+    const { fake, tree, user } = await bootSearch('/app/search?q=plan');
+    await resultsShown();
+    expect(screen.getByTestId(`search-result-${N_PLAN}`).textContent).toContain('work plan.md');
+
+    // The scenario the cache key cannot answer on its own: the sidebar is on *this* page, so a note can be
+    // renamed under the list that is quoting its name — and `['search', userId, q]` is 30 s fresh by default, so
+    // nothing except an invalidation makes that entry untrue-while-looking-fresh. A rename that leaves the list
+    // naming `work plan` is the same bug as a row that 404s when it is clicked.
+    await user.click(screen.getByTestId(`note-row-${N_PLAN}`));
+    await user.keyboard('{F2}');
+    await screen.findByTestId('rename-dialog');
+    await user.clear(screen.getByTestId('rename-name'));
+    await user.type(screen.getByTestId('rename-name'), 'annual');
+    await user.click(screen.getByTestId('rename-submit'));
+
+    // The invalidation is the tree mutation's own (`tree.mutations.ts`), taken by prefix because a rename is a
+    // fact about the corpus rather than about one query. The list is mounted, so it re-reads rather than merely
+    // being marked.
+    await waitFor(() => expect(searchUrls(fake)).toEqual(['/api/search?q=plan', '/api/search?q=plan']));
+    await waitFor(() =>
+      expect(screen.getByTestId(`search-result-${N_PLAN}`).textContent).toContain('annual.md'),
+    );
+    // …and it was the rename that moved, not the assertion: the model behind both the sidebar and the search
+    // fake really did change the row.
+    expect(tree.tree().notes.find((note) => note.id === N_PLAN)?.name).toBe('annual');
   });
 });
 

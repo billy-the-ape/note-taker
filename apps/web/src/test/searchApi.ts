@@ -8,10 +8,12 @@
  * the note bodies — and applies the endpoint's own rules: the whole trimmed query as a substring, name hits
  * ranked above content hits, `folderPath` `/`-joined and empty at the root, `snippet` a window around the
  * match in the plaintext and `''` when the match was not in a body, at most `SEARCH_RESULT_MAX` rows, and
- * `400 VALIDATION` for the queries `searchQuerySchema` refuses (blank, whitespace-only, longer than
- * `SEARCH_QUERY_MAX_LENGTH`). That last group is the reason the file is not simply a filter: the brief's error
- * state is *an over-long query*, and the only honest way to show one is for the fake to answer it the way the
- * server does.
+ * `400 VALIDATION` built by **parsing with `searchQuerySchema` itself** (blank, whitespace-only, longer than
+ * `SEARCH_QUERY_MAX_LENGTH`, a `limit` of `ten`). That last group is the reason the file is not simply a
+ * filter, and why it parses rather than restates: the brief's error state is *an over-long query*, the page
+ * renders the `details[]` entry that names `q`, and a fake that wrote its own sentence would let that
+ * assertion pass on words the server does not send. `errorRequest()` below is `error-handler.ts`'s
+ * `detailsFrom()` over the contract's issues, under the contract's fixed top-level message.
  *
  * What it deliberately does **not** model is PR-11's internals — the 500-note scan window, the accent-fold
  * asymmetry between the SQL pass and the in-process pass, the exact 120-code-point snippet budget, the
@@ -21,10 +23,10 @@
  * test wrote, so the assertions can be about the client.
  */
 import {
-  SEARCH_QUERY_MAX_LENGTH,
-  SEARCH_RESULT_MAX,
+  API_ERROR_MESSAGES,
   type SearchResponse,
   type SearchResult,
+  searchQuerySchema,
 } from '@note-taker/contracts';
 
 import type { Reply, Stub } from './fakeApi';
@@ -125,49 +127,45 @@ export function makeSearchServer(tree: TreeServer): SearchServer {
 
   const stub: Stub = (request) => {
     if (request.method !== 'GET') {
+      // Unreachable through the client (only a `GET` is ever issued for this route), but a `Stub` is keyed by
+      // path and a future test could well ask the wrong question of it.
       return {
         status: 405,
-        body: errorBody('VALIDATION', `no ${request.method} /api/search`, { requestId: requestId() }),
+        body: errorBody('VALIDATION', API_ERROR_MESSAGES.VALIDATION, { requestId: requestId() }),
       };
     }
     const queuedReply = queued.shift();
     if (queuedReply !== undefined) return queuedReply;
 
     const url = new URL(request.url, 'http://test.local');
-    const query = url.searchParams.get('q');
-    const trimmed = query?.trim() ?? '';
-    // `searchQuerySchema`'s two refusals, in the shape docs/API.md #21 says they arrive in.
-    if (trimmed.length === 0) {
-      return {
-        status: 400,
-        body: errorBody('VALIDATION', 'q must be a non-empty string', {
-          details: [{ path: 'q', message: 'q must be a non-empty string' }],
-          requestId: requestId(),
-        }),
-      };
-    }
-    if (trimmed.length > SEARCH_QUERY_MAX_LENGTH) {
-      return {
-        status: 400,
-        body: errorBody('VALIDATION', `q must be at most ${String(SEARCH_QUERY_MAX_LENGTH)} characters`, {
-          details: [
-            { path: 'q', message: `q must be at most ${String(SEARCH_QUERY_MAX_LENGTH)} characters` },
-          ],
-          requestId: requestId(),
-        }),
-      };
-    }
+    // The route's own parse of the route's own input: `request.query` is a bag of strings, so a `q` the address
+    // bar never named is *absent* here rather than `null`, and `limit` arrives as text for the schema to coerce.
+    // Parsing instead of restating is the whole point — the refusal below cannot then drift from the endpoint.
+    const q = url.searchParams.get('q');
     const limitParam = url.searchParams.get('limit');
-    const limit = limitParam === null ? SEARCH_RESULT_MAX : Number(limitParam);
-    if (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_RESULT_MAX) {
+    const parsed = searchQuerySchema.safeParse({
+      ...(q === null ? {} : { q }),
+      ...(limitParam === null ? {} : { limit: limitParam }),
+    });
+    if (!parsed.success) {
       return {
         status: 400,
-        body: errorBody('VALIDATION', 'limit must be an integer between 1 and 25', {
-          details: [{ path: 'limit', message: 'limit must be an integer between 1 and 25' }],
+        // The envelope `mapError()` answers with: the contract's fixed message, because the shape is shared with
+        // every body error, and the field's own words in `details[]` — which is `error-handler.ts`'s
+        // `detailsFrom()` in three lines (an issue path joined with `.`, an issue with no path reported as
+        // `body`, the issue's own message). A page that renders the detail therefore renders what the real
+        // server sends, which is the assertion `search-page.test.tsx` gets to make.
+        body: errorBody('VALIDATION', API_ERROR_MESSAGES.VALIDATION, {
+          details: parsed.error.issues.map((issue) => ({
+            path: issue.path.length > 0 ? issue.path.join('.') : 'body',
+            message: issue.message,
+          })),
           requestId: requestId(),
         }),
       };
     }
+    const trimmed = parsed.data.q;
+    const limit = parsed.data.limit;
 
     const { folders, notes } = tree.tree();
     const needle = trimmed.toLowerCase();

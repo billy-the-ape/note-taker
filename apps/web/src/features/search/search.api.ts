@@ -19,9 +19,15 @@
  *   quietly declines to send answers nothing at all, whereas a blank query is a state the page has to
  *   *render* — `search-empty`, not `search-no-results`.
  */
-import { type SearchResponse, searchPath, searchResponseSchema } from '@note-taker/contracts';
+import {
+  type ErrorDetail,
+  type SearchResponse,
+  searchPath,
+  searchResponseSchema,
+} from '@note-taker/contracts';
 
-import type { ApiClient } from '../../lib/api';
+import { type ApiClient, ApiError } from '../../lib/api';
+import { failureMessage } from '../auth/auth.api';
 
 /**
  * `GET /api/search?q=…` (§9.2 #21) — at most 25 of the caller's own notes, each with the `folderPath` that
@@ -35,4 +41,36 @@ export function fetchSearch(client: ApiClient, query: string, signal?: AbortSign
     schema: searchResponseSchema,
     ...(signal === undefined ? {} : { signal }),
   });
+}
+
+/**
+ * The sentence to show for a failed search — which is not always the envelope's top-level `message`.
+ *
+ * `API_ERROR_MESSAGES.VALIDATION` is a fixed string ('the request body is not valid', `api-envelope.ts`),
+ * because the envelope shape is shared with every body error and one code covers a missing field, a 201-character
+ * query and a `limit` of `ten` alike. What a person reading `/app/search` needs is the half that names `q`, and
+ * the server puts it where PR-07 taught this app to look: `details[]`, one entry per field, which
+ * `error-handler.ts`'s `detailsFrom()` fills from the contract's own issues. So this reads the field entry and
+ * falls back to `failureMessage()` — the generic message, or the honest "could not reach it" — when the server
+ * named no field. The credential forms do exactly this with `fieldErrorsFromDetails()`; a search box is the
+ * same conversation with a different field name.
+ *
+ * Only `VALIDATION` is read this way. A `401`/`403`/`500` message *is* written for the user (docs/API.md), and
+ * pulling a `details` string over it would replace a sentence about the session with a sentence about syntax.
+ */
+export function searchFailureMessage(error: unknown): string {
+  const generic = failureMessage(error);
+  if (!(error instanceof ApiError) || error.code !== 'VALIDATION') return generic;
+  const aboutQuery = firstDetailFor(error, 'q');
+  return aboutQuery === undefined ? generic : aboutQuery;
+}
+
+/** The server's own words about one field, or `undefined` when it said none. */
+function firstDetailFor(error: ApiError, field: string): string | undefined {
+  return detailsFor(error).find((detail) => detail.path.split('.')[0] === field)?.message;
+}
+
+/** `ApiError.details` is optional; an absent list and an absent field are the same answer to a caller. */
+function detailsFor(error: ApiError): readonly ErrorDetail[] {
+  return error.details ?? [];
 }

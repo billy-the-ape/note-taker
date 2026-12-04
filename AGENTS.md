@@ -385,9 +385,11 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   scroll-sync pair alive across a switch; the byte counter is `lib/note-size.ts` reading the contract's own caps (900 KiB warns,
   1 MiB is the server's), so no fixture near a megabyte is needed and the one DOM test that uses a real one is skipped under
   `VITEST_COVERAGE=1` like PR-12's absolute timing number. `Ctrl/Cmd+B/I/K` are bound **on the textarea only**, with
-  `stopPropagation()` — that single call is PR-17's precedence rule (the editor wins `Ctrl/Cmd+K` while it has focus) and no
-  `keydown` handler may be added anywhere else for these chords; `Ctrl/Cmd+S` is not bound here (PR-14's document listener is
-  the only owner). `useNavigationGuard.ts` blocks *client-side* navigation with `Save / Discard / Stay` and passes
+  `stopPropagation()` — that single call is PR-17's precedence rule (the editor wins `Ctrl/Cmd+K` while it has focus), so
+  no *other component* may handle these chords; the one shell-wide `Ctrl/Cmd+K` is PR-17's
+  `features/search/useSearchChord.ts`, a `document` listener in the **bubble phase** — the phase that call can beat — which
+  additionally refuses to act while a text control has focus (see the PR-17 rule below); `Ctrl/Cmd+S` is not bound here
+  (PR-14's document listener is the only owner). `useNavigationGuard.ts` blocks *client-side* navigation with `Save / Discard / Stay` and passes
   `enableBeforeUnload: false`, because the unload prompt is PR-14's and two owners of it is two prompts on a tab close.
   `test/treeApi.ts` now answers `GET /api/notes/:id` (row + `content`, from a body map the tree rows cannot see),
   `PUT /api/notes/:id/content` (optimistic lock: `200` with a bumped `version`, `404` for a gone row, `409
@@ -460,3 +462,57 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   garbage text standing in for an unreadable body. The one honest exception is an *out-of-window* corrupt body,
   which the metadata pass can name without ever decrypting it — that is the same fact as "search needs no key for
   names", and `search.service.int.test.ts` asserts the in-window half.
+
+- **The address bar owns the search; the box only owns the keystrokes** (PR-17): `/app/search` reads its query out
+  of `?q=` and never out of a `useState` — `features/search/search.queries.ts` keys `['search', userId, q]` (the id
+  for the same reason the tree key carries it: results are rows of one account) and fetches the URL's value, so a
+  pasted or reloaded link searches on the first render and a search is shareable by copying the address. The 250 ms
+  debounce is on the **navigation** (`navigate({ to, search, replace: true })`), never on the `fetch`: debouncing
+  the request would leave the URL lagging behind the box, which is two owners of one answer, and `replace` is what
+  stops undo from walking back through `p`, `pl`, `pla`. A `written` ref tells this component's own URL write from
+  somebody else's, and both directions need it — follow your own write and the box eats the text typed during the
+  navigation, ignore an external one and the box shows a query that is no longer the one running (asserted both
+  ways in `search-page.test.tsx`, including the back-from-a-result case). `routes/app/search.tsx`'s
+  `validateSearch` never trims, truncates or refuses a length: the trim belongs to the request (`trimmedQuery` is
+  both the key and the wire, so `plan` and `plan  ` are one entry) and to the server, and the length rule is the
+  server's, so a `?q=` over `SEARCH_QUERY_MAX_LENGTH` has to open the **error** state with the server's own
+  sentence rather than a redirect or a silent "no results". Blank is the exception the UI owns —
+  `searchQuerySchema` refuses a blank `q`, so a blank query is never sent at all and `search-empty` is a state and
+  not a failure. §6's three states are `search-empty` / `search-no-results` / `search-error` (with
+  `search-loading` for the in-flight one), and PR-16's rule applies to a list exactly as it applies to a form:
+  gate on `isError && !data`, and render a failed background refresh as `search-refresh-error` **beside** the rows
+  it did not remove. A result opens a note through the layout's `openNote` (handed down as a prop, because
+  `features/**` imports nothing from `routes/**`), so a search row and a sidebar row go through one door.
+- **A snippet is text, and the highlight is a split of it, never a string of markup** (PR-17):
+  `features/search/highlight.ts` is pure and returns `{ text, matched, at }` segments; `search-results.tsx` renders
+  them as React children (`<mark>` for a match, a bare string otherwise) and there is no `dangerouslySetInnerHTML`
+  anywhere in the feature, because a snippet is up to 120 code points of **somebody's note body** and Markdown
+  notes contain HTML. The splitter's match rule is the server's in-process rule, not a narrower one: whole trimmed
+  query, substring, case- and accent-folded per **code point** (`foldChar` is `foldKey`'s three steps, in that
+  order, on one character — NFD and the mark-strip before the case fold, so `İ` lands on `i` instead of the
+  two-unit `i̇` `toLowerCase()` alone would return, and an index stays an index). Segments are keyed by `at`, not by
+  the map index, because the first match moves on every keystroke and every segment behind it changes name with
+  it. Empty and unmatched text comes back as one plain segment (and empty text as none), which is why the component
+  has no "no match" case to keep correct.
+- **`Ctrl/Cmd+K` is editor-scoped against shell-scoped, and both directions are asserted** (PR-17): the chord
+  focuses `TopBar`'s search **link** (a command palette is backlog PR-26, so the chord is one link and the `Enter`
+  after it), and it never takes the caret out of a note. Two mechanisms, deliberately: PR-13's `stopPropagation()`
+  means the editor's own keydown never reaches `document`, and `features/search/useSearchChord.ts` also refuses to
+  act while the focused element matches `textarea, input, select, [contenteditable="true"], [role="textbox"]` — a
+  CSS question rather than an import of the editor, so the rule does not have to be rewritten the day the buffer
+  stops being a textarea, and it covers the rename field and the search box too. `search-chord.test.tsx` asserts the
+  pair (buffer changed and focus stayed / focus moved and buffer did not), including the case where the event
+  arrives at `document.body` while the editor holds the caret, which is the shape that only the second mechanism
+  can catch. The listener is a `document` listener in the **bubble** phase for that reason: a capture-phase
+  listener would beat the editor and re-create the bug.
+- **`test/searchApi.ts` is a model, and `bootAuth` grew `routes` to reach it** (PR-17): the search fake answers
+  `GET /api/search` from the *same* `TreeServer` the tree routes answer from — the notes, the folders and the note
+  bodies (`TreeServer.noteContent`) — applying the endpoint's own rules (the trimmed query as a substring, name
+  hits ranked above content hits, `folderPath` `/`-joined and `""` at the root, `snippet` a code-point window of
+  the plaintext and `""` when the match was not in a body, ≤25 rows, and `400 VALIDATION` for the queries
+  `searchQuerySchema` refuses, which is what makes the over-long-query error state testable instead of asserted).
+  A table of literal results would let a client test pass while the client asked for the wrong notes, ranked them
+  itself, or drew a breadcrumb from the wrong place. `Installation.routes` is how a boot gets it
+  (`{ 'GET /api/search': search.stub }`, keyed without a query string because `fakeApi` keys by path), the entry
+  wins over the auth stubs and the tree model, and a missing entry still answers the `no stub` 500 — so a test that
+  lands on `/app/search` without meaning to says so rather than succeeding on a guess.

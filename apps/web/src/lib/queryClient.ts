@@ -12,6 +12,9 @@
  * * `['note', id]` — a note's content is the one thing in the app with a version, so it is the one
  *   entry PR-14's autosave engine invalidates and re-reads.
  * * `['settings']` — global, not per-user-per-device, so it carries no id (§9.2 #22).
+ * * `['search', userId, q]` — PR-17's result list: one entry per query rather than one entry thrown away
+ *   on the next keystroke, so retyping a query you just typed paints from cache (see the entry below for
+ *   why it carries both arguments).
  *
  * Invalidating `['tree', userId]` after a mutation is enough to refresh the sidebar, which is why the
  * tree key holds the user id rather than being nested under something broader.
@@ -42,6 +45,16 @@ export const queryKeys = {
    * fact about the visit rather than about the note. `features/notes/open-note.ts` is the only writer.
    */
   editorFocus: ['editor-focus'] as const,
+  /**
+   * One search of the signed-in user's notes (PR-17, §9.2 #21). Two arguments, for two different reasons:
+   * the **user id** for the same reason the tree carries it (results are rows of one account, and an entry
+   * that named nobody could paint the previous member's note names between two navigations), and the
+   * **query** because a result list you can go back to is a cache entry per query, not one entry that is
+   * thrown away on the next keystroke. The query half is the trimmed `q`, so `plan` and `plan  ` are one
+   * entry — the server trims too (`searchQuerySchema`), so a request is sent trimmed and the key cannot be
+   * further ahead than the wire.
+   */
+  search: (userId: string, query: string): readonly ['search', string, string] => ['search', userId, query],
 } as const;
 
 /** The prefix a rename or move invalidates, whatever id it touched. */

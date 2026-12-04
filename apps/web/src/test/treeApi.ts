@@ -114,6 +114,12 @@ export interface TreeServer {
    * something.
    */
   setNoteContent(id: string, content: string): void;
+  /**
+   * The plaintext the model holds for one note, or `undefined` when it has never been given one — the reader
+   * half of the body map, which `GET /api/notes/:id` has always had implicitly and PR-17's search fake now
+   * needs explicitly (it is the only other client that asks what a note says).
+   */
+  noteContent(id: string): string | undefined;
   /** The ids the model has handed out, so a test can assert on what a create made without reading its stub. */
   created(): readonly string[];
 }
@@ -459,6 +465,7 @@ export function makeTreeServer(
     setNoteContent: (id, content) => {
       bodies.set(id, content);
     },
+    noteContent: (id) => bodies.get(id),
     created: () => created,
   };
 }

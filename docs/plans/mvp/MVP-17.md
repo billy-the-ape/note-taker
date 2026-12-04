@@ -85,3 +85,45 @@ results list with breadcrumb + escaped snippet highlight, keyboard selection, em
 ## Acceptance evidence
 - vitest run: debounce, URL round-trip, escaped snippets, chord precedence both directions
 ```
+
+## 9. What landed (record, written by the PR that did the work)
+
+All three dependencies were in the tree, so nothing here had to be stood in for. Two things in §2/§5 were
+nevertheless not the repo's reality, and one file had to be widened to test the endpoint at all; the next PR
+reads this section rather than the diff.
+
+| §6 criterion | Where it is asserted |
+| --- | --- |
+| Debounce 250 ms — 5 keystrokes in 200 ms ⇒ one request | `features/search/search-page.test.tsx` (fake timers installed *after* `bootAuth`; `SEARCH_DEBOUNCE_MS` asserted at 250 so the two advances cannot drift; the URL is asserted to have not moved either) |
+| `?q=` in the URL; a loaded URL runs the search; the query survives navigation in the page | same file, `describe('the address bar …')` — pasted URL in one request in the server's order, arrows inheriting the query, back-from-a-result, a `navigate()` that arrives with no keystroke, and clearing the box removing the `q` **key** rather than emptying it |
+| Clicking a result opens that note | same file (`openNote` → `/app/note/<id>`), and `search-chord.test.tsx` for the link the chord focuses |
+| Snippets escape HTML | same file (`<script>` in a body arrives as text: no `script` element, `&lt;script&gt;` in the markup, the characters in the row's text, a `<mark>` beside it, and the row still opens). `highlight.test.ts` is the arithmetic half — losslessness, code-point boundaries, the accent fold both directions |
+| Empty / no-result / error states render distinctly | same file, `describe('the three answers')`: `search-empty`, `search-no-results`, and `search-error` carrying the server's own `400 VALIDATION` sentence for a 201-character `?q=`, plus a retry that asks again |
+| Chord precedence, both ways | `features/search/search-chord.test.tsx` against the booted note page: with the buffer focused the chord inserts `[lorem]()` **and** leaves the caret there; with focus anywhere else it focuses `topbar-search`, changes no buffer, navigates to nothing. `components/editor/editor-pane.test.tsx` ("stops the chord so the shell does not also act on it") is the editor-side half |
+| Keyboard selection (↑ ↓ `Enter`) | `search-page.test.tsx`: down through the rows, saturating at the end, up into the box, `Enter` opening the row the keyboard is on, `Enter` in the box opening the top hit |
+| Coverage unchanged or better | `pnpm --filter @note-taker/web coverage`: `features/search` 99.27/96/100/100, overall `apps/web/src` 94.92% statements (floor 65) |
+
+- **§2/§5 name CodeMirror; PR-13 shipped a textarea** (`MVP-13.md` §9). The precedence rule survives the
+  substitution and is in fact *simpler* than the brief assumed: PR-13's keymap calls `stopPropagation()`, so the
+  shell's `document` listener — deliberately in the **bubble** phase — never hears the chord from the buffer.
+  `features/search/useSearchChord.ts` does not stop there: it also yields while the focused element is
+  `textarea, input, select, [contenteditable="true"], [role="textbox"]`, which is a different guarantee (it holds
+  for a buffer that is not a textarea, and for the rename field and the search box too). A capture-phase listener
+  would beat PR-13's handler and re-create the bug the criterion is about.
+- **§4 lists four `data-testid`s; the page has more.** §6 asks for three *states*, so `search-no-results`,
+  `search-loading` and `search-error` exist beside `search-empty`, and PR-16's rule (gate on `isError && !data`)
+  adds `search-refresh-error` for the background refresh that must not delete the rows it did not replace.
+  `search-page`, `search-hint`, `search-count` and `topbar-search` are the anchors the tests and the next e2e
+  spec select through. Nothing structural was needed: every element a UI test wants has a hook.
+- **`test/treeApi.ts` does not model search, so `test/searchApi.ts` does, and `bootAuth` grew `routes`.** The new
+  fake answers `GET /api/search` from the *same* model the tree routes answer from — including the `400
+  VALIDATION` for a blank or over-long query, which is the only way §6's error-state criterion is testable rather
+  than asserted. `Installation.routes` is applied last, so it wins over the auth stubs and the tree model, and a
+  route nobody installed still answers the `no stub` 500. `TreeServer.noteContent()` is the reader half of the
+  body map the snippets are cut from.
+- **No Playwright spec was added.** PR-19 merged with no search case in `apps/web/e2e/`, none was in scope here,
+  and the suite's own rules (compiled app, one database, `workers: 1`) mean a spec is only honest if it has been
+  run — this environment has no Docker daemon and no browser, so `pnpm test:integration` and `pnpm test:e2e` were
+  **not** run; the e2e job is the first place they will be. The four §4 testids are what that spec will select
+  through, and the same environment is why the integration suite (untouched by this PR — it is all `apps/web`) is
+  unverified here.

@@ -1,115 +1,215 @@
 # Note Taker
 
-note-taker is currently in the INITIAL MVP PLANNING PHASE (user generated). 
+A self-hosted markdown notes app: a folder tree, notes whose bodies are **encrypted at rest**, username +
+password auth with database-backed sessions, and per-user settings — one container plus Postgres, **one published
+port**, and a production deploy that is one `docker compose up`.
 
-The full MVP plan (architecture, repository map, and the PR-by-PR task breakdown) lives in
-[docs/plans/mvp/MVP-FULL-PLAN.md](docs/plans/mvp/MVP-FULL-PLAN.md). Each PR is also a standalone work order in the same
-folder ([`MVP-01.md`](docs/plans/mvp/MVP-01.md) … [`MVP-20.md`](docs/plans/mvp/MVP-20.md), indexed by
-[`docs/plans/mvp/README.md`](docs/plans/mvp/README.md)) — an agent implementing one PR needs only that file.
+This repository is the built MVP, not a plan for one. What is here is documented as it is built:
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) is the map, [`docs/adr/`](docs/adr/) is the set of decisions behind
+it, and [`docs/ARCHITECTURE.md` §8](docs/ARCHITECTURE.md#8-where-the-build-differs-from-the-plan)
+lists the slices the plan asked for that did not land — the note editor and search are the two that matter, and
+["what this build does not do"](#what-this-build-does-not-do) says what they cost a person using the app today.
 
-## Local development
+| | |
+| --- | --- |
+| Stack | Node 22 + TypeScript, Fastify 5, Drizzle + Postgres 16, React 19 + Vite + Tailwind v4 + TanStack Router/Query, Zod contracts shared between both apps. One pnpm workspace, one serving port, one image ([ADR-0005](docs/adr/0005-pnpm-monorepo.md)). |
+| Run it | [`docs/DEPLOY.md`](docs/DEPLOY.md) — the operator runbook (first deploy, backups, the restore drill, key rotation, TLS, password recovery, troubleshooting). |
+| Extend it | [`docs/API.md`](docs/API.md) · [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) · [`docs/NAME-RULES.md`](docs/NAME-RULES.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`AGENTS.md`](AGENTS.md) |
 
-Prerequisites: Node 22 (`.nvmrc`), pnpm (pinned by `packageManager`), GNU Make, and Docker with the
-Compose v2 plugin. Then a cold clone needs two commands — Docker hosts **only** the database, the app
-always runs on the host so the API and the editor hot-reload:
+## Quick start (Docker, one port)
 
-```bash
-pnpm i
-make db-up                                    # Postgres 16 in Docker, healthy on localhost:5432
-make dev                                      # API on :3000 (tsx watch) + Vite on :5173 (proxies /api → :3000)
-curl -s http://localhost:3000/api/health      # {"status":"ok","db":"ok","version":"0.1.0"}
-pg_isready -h localhost -p 5432               # accepts connections to the dev database
-```
-
-`make db-up` publishes Postgres on `127.0.0.1` only, so the `notetaker`/`notetaker` dev defaults are never
-reachable from the LAN; host tools dial `localhost`, which falls back to IPv4 when it resolves to `::1`.
-
-| Target                                   | What it does                                                                   |
-| ---------------------------------------- | ------------------------------------------------------------------------------ |
-| `make db-up`                             | start the dev Postgres and block until its healthcheck passes                   |
-| `make db-down`                           | stop it; the `pgdata-dev` volume keeps its data                                 |
-| `make db-reset`                          | `down -v` (destroys `pgdata-dev`) and start a fresh one                         |
-| `make dev`                               | run both apps on the host (`pnpm dev`)                                          |
-| `make build` / `test` / `coverage`       | the `pnpm` equivalents, so the repo root has a single interface                 |
-| `make check-env`                         | `pnpm check:env` — lint the repo-root `.env` against the production rules (PR-18) |
-| `make bootstrap-env`                     | `test -f .env \|\| cp .env.example .env` — every `db-*`/`dev` target runs it first |
-
-**`.env` is created for you and is never required.** `make bootstrap-env` copies `.env.example` when no
-`.env` exists (an existing file is left alone), and `pnpm dev` also boots from a bare clone with none at
-all. That copy is where the optional dev overrides go — `POSTGRES_PORT` to publish the container
-somewhere else, `HOST_PORT` for the production stack (PR-18). The file deliberately carries **no
-`DATABASE_URL`**: `apps/server/src/env.ts` composes the DSN from the same `POSTGRES_*` values, so one
-`POSTGRES_PORT` edit moves the container and every host tool together. Never commit a real `.env`.
-
-## Production (one published port)
-
-`docker compose --env-file .env -f docker/compose.yml up -d` is the whole deploy: Postgres 16 plus the app,
-migrations applied inside the app before it listens, the SPA served from the same port, and **one** port
-published (`${HOST_PORT:-3000}:3000`) — the database publishes nothing. [`docs/DEPLOY.md`](docs/DEPLOY.md)
-is the operator runbook (first deploy, the preflight, backups and the key, the restore drill, key rotation,
-TLS in front, password recovery, troubleshooting); the Compose-level commands in it are asserted by CI's
-`build` job against `docker/compose.yml` itself. The short version, from the repo
-root:
+Prerequisite: Docker with the Compose v2 plugin. Nothing else — not Node, not pnpm, not a Postgres client; the
+image builds its own toolchain and throws it away.
 
 ```bash
 git clone https://github.com/billy-the-ape/note-taker && cd note-taker
+
+# 1. The configuration, generated on the target host so the key never travels through a chat message.
 printf 'NOTE_ENCRYPTION_KEY=%s\n' "$(docker run --rm node:22-slim node -e \
   'console.log(require("crypto").randomBytes(32).toString("base64"))')" > .env
-# then append POSTGRES_USER / POSTGRES_DB / POSTGRES_PASSWORD (openssl rand -hex 32) — docs/DEPLOY.md §2
-docker compose --env-file .env -f docker/compose.yml config    # fails naming NOTE_ENCRYPTION_KEY, no containers
-docker compose --env-file .env -f docker/compose.yml up -d     # http://<host>:${HOST_PORT:-3000} → /setup
+{
+  echo 'POSTGRES_USER=notetaker'
+  echo 'POSTGRES_DB=notetaker'
+  printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)"   # must be [A-Za-z0-9]+: it goes into the DSN raw
+} >> .env
+
+# 2. Preflight. `config` never contacts the daemon: this is the check that works on a host with nothing but Docker.
+docker compose --env-file .env -f docker/compose.yml config
+
+# 3. Up. First build takes several minutes; migrations run inside the app, before it binds the port.
+docker compose --env-file .env -f docker/compose.yml up -d
+docker compose --env-file .env -f docker/compose.yml ps        # app reports `healthy`
+
+curl -s "http://localhost:${HOST_PORT:-3000}/api/healthz"       # {"status":"ok","db":"ok","version":"0.1.0"}
 ```
 
-Same two flags as the dev stack, same reason (`docs/DEPLOY.md` §1), and `make prod-up`/`prod-ps`/`prod-logs`
-behind them. `pnpm check:env` lints a production `.env` — the file, not your shell — against the rules
-`env.ts` enforces at boot, and CI asserts it against four fixtures
-(`scripts/fixtures/`: `prod-missing-key.env`, `prod-no-dsn.env` for the rules; `prod-redaction.env`,
-`prod-wrong-variable.env` for the promise that a failure report never prints the key it is reporting on).
+Open <http://localhost:3000> → `/setup` → create the first owner. That is the only door: `ALLOW_REGISTRATION` is
+`false` by default, and `/setup` closes behind its first owner. `HOST_PORT` in `.env` moves the host side of the
+mapping; `PORT` inside the container stays `3000`.
 
-**Why the Makefile spells Docker out.** Compose resolves its project directory from the compose file's
-location, so `docker compose -f docker/compose.dev.yml …` alone would load `.env` from `docker/` instead
-of the repo root (and a missing `--env-file` path is a hard error). Every target therefore pins the full
-invocation, always run from the repo root — the same rule PR-18 follows for `docker/compose.yml`:
+**Both flags, always, from the repo root.** Compose resolves its *project directory* from the compose file's
+location, so `docker compose -f docker/compose.yml …` on its own auto-loads `.env` from `docker/` — not from the
+repo root where the file lives — and a `--env-file` path that does not exist is a hard error before Docker is
+contacted at all. `make prod-up` / `prod-ps` / `prod-logs` / `prod-build` / `prod-config` are that same command
+behind an interface, and unlike the `db-*` targets they deliberately **never** create `.env` for you: a copied
+`.env.example` has no key, which is a failure worth hearing out loud.
+
+What you get for that one command: Postgres 16 plus the app, the SPA served by the API process from the same
+port, and **one** published mapping (`${HOST_PORT:-3000}:3000`) — the database publishes nothing, so `pg_dump`,
+`createdb` and `psql` all run through `docker compose exec -T db …`. Read [`docs/DEPLOY.md`](docs/DEPLOY.md)
+before the first deploy: §5 is the part people skip, and it is the one about the key.
+
+## Run it from source
+
+Prerequisites: Node 22 (`.nvmrc`), pnpm (pinned by `packageManager`), GNU Make, Docker for the database only. The
+app always runs on the host so the API and the SPA hot-reload; Docker hosts Postgres and nothing else.
 
 ```bash
-docker compose --env-file .env -f docker/compose.dev.yml <up|down|ps|logs>
+pnpm i
+cp .env.example .env                  # optional: nothing here is required to boot (see the note below)
+make db-up                            # Postgres 16 (alpine) on 127.0.0.1:5432, blocked until healthy
+pnpm dev                              # API on :3000 (tsx watch) + Vite on :5173 (proxies /api → :3000)
+curl -s http://localhost:3000/api/health   # {"status":"ok","db":"ok","version":"0.1.0"}
 ```
 
-The database is real from PR-04 on: `make db-up`, then `pnpm db:migrate` applies the committed migrations in
-`apps/server/migrations/`, and `pnpm dev` (or `node apps/server/dist/index.js`) runs the same migration runner
-at boot before it starts listening, so a fresh volume is servable without a second command. `pnpm test:integration`
-is the only unit-style suite that needs a database; `pnpm test` never touches one. `pnpm test:e2e` (PR-19) needs
-both a database and a browser (`make db-up`, then `pnpm --filter @note-taker/web exec playwright install chromium`):
-it builds both apps and drives the **compiled** one in Chromium on the single port a deployment uses, and it is the
-suite that proves the README's own "2 way encrypted?" requirement end-to-end — including reading a note's row back
-and asserting the body is ciphertext while the name is not. It reads its local settings from a gitignored
-`.env.test` at the repo root (`DATABASE_URL`, `NOTE_ENCRYPTION_KEY`; the same throwaway values CI exports), and
-`docs/plans/mvp/MVP-19.md` is its brief. `pnpm db:seed` (demo data) arrives
-with PR-09, and there is no `make` target pretending otherwise. `docs/DATA-MODEL.md` documents the schema, the
-indexes and the invariants the server relies on.
+Two ports in development is expected: Vite is the hot-reloading client and the API is the process you deploy
+(ADR-0005). `make dev` is `pnpm dev` behind the `.env` bootstrap; `make db-down` stops the database and
+`make db-reset` recreates it with its volume.
 
-## It will become:
+Demo data, and the login that goes with it:
 
-### A simple, lightweight web app, which can be easily self hosted and assigned to a port
-  - Docker 
+```bash
+pnpm db:seed                          # a demo tree: 4 folders, 6 notes, sealed with *this* keyring
+```
 
-### Built in a sensible, modern framework, using the proper standard structures and packages.
-  - I personally like nodejs/react/tailwind/tanstack/zod/psql+drizzle, but open to other options if they are more ideal.
+It prints the account it made — **`demo` / `note-taker-demo`**, a `member`, never the owner, so `/setup` still works
+afterwards — and that account signs in at `POST /api/auth/login` or in the browser. The script refuses to run with
+`NODE_ENV=production`, and it is idempotent: a second run reports `created`/`kept` per folder and note and never
+truncates or reseeds. The password exists only as its argon2 hash on the row, and the notes it writes are readable
+by the app afterwards because they were sealed with the keyring of the process that ran the script — which is also
+why a seeded database and a different key are two things that never meet.
 
-### Have full CI suite
-  - lint+typings+unit tests with coverage bare minimum.
+**No `.env` is required.** `pnpm dev` boots from a bare clone, and `make bootstrap-env` (which every `db-*`/`dev`
+target runs first) only ever *creates* the file when it is missing. It is where the optional dev overrides go —
+`POSTGRES_PORT` to publish the container elsewhere, `HOST_PORT` for the production stack — and it deliberately
+carries **no `DATABASE_URL`**, so `env.ts` derives the DSN from the same `POSTGRES_*` values and one port edit
+moves the container and every host process together. Never commit a real `.env`.
 
-### Have very basic authentication, username+password.
-  - I'm interested in including passkey as alternative to password authentication *not needed for mvp if more complex than a few lines of code
-  
-### Manage markdown notes, saving them in a folder structure.
-  - Backend stores saved notes efficiently & securely. 2 way encrypted?
-  - Folders and notes persistence: Raw file system? or database?
-  - Folders and filenames can be renamed.
-  - Auto-save can be enabled (default on).
-  - File names are auto generated as new-file-<msepoch>.md - ask for file name when creating new document with this pre-populated (and extension not editable)
+Ports already taken on your machine? The knobs are `HOST`, `PORT` and the dev proxy target:
 
-### Provide a text editor UI producing markdown. 
-  - Text can be edited "word" style (edit formatted markdown directly with toolbar) 
-  OR
-  - Text can be edited with raw markdown and format previewed.
+```bash
+HOST=127.0.0.1 PORT=3111 VITE_API_TARGET=http://127.0.0.1:3111 pnpm dev
+```
+
+## Configuration
+
+Every variable, its default, what it is for, and which ones a production `.env` must contain or must **not**:
+**[`docs/DEPLOY.md` §4](docs/DEPLOY.md#4-configuration-reference)** is the table, and
+**[`.env.example`](.env.example)** is the same list as a file. `pnpm check:env` lints a production `.env` —
+*the file*, not your shell — against the rules `apps/server/src/env.ts` enforces at boot, and reports values by
+shape and length, never by content.
+
+Two rules are worth knowing before you edit anything: **`NODE_ENV` is required and never defaulted** (every host
+script declares its own mode on its own command line, so a line in `.env` can never supply it, and a production
+`.env` that carries it is a thing `check:env` fails), and **`POSTGRES_PASSWORD` must be URL-safe**
+(`openssl rand -hex 32`), because both DSN compositions embed it raw and nothing percent-encodes on the way.
+
+## Security notes
+
+* **Note bodies are encrypted at rest, always.** AES-256-GCM in the API process, a fresh 12-byte IV per write,
+  the authentication tag appended to the ciphertext, AAD `note:<uuid>` so a blob copied between rows fails
+  authentication, and `key_version` so the key can be rotated
+  ([ADR-0002](docs/adr/0002-encryption-at-rest.md)). There is **no plaintext mode anywhere**: not in dev, not in
+  test, not for an empty note. With nothing configured, development and test generate a key and persist it to
+  `.dev/note-key` (mode `0600`, gitignored); production refuses to boot.
+* **Losing `NOTE_ENCRYPTION_KEY` makes every note body unrecoverable.** The IV, the ciphertext and the version tag
+  are all in the database, so a dump by itself contains no key material. The backup set is therefore the
+  `pg_dump` **and** the key, stored together — [`docs/DEPLOY.md` §5](docs/DEPLOY.md#5-backups) — and
+  [§6](docs/DEPLOY.md#6-the-restore-drill) is the drill that proves a backup is restorable while it is still a
+  backup. A database restore with the wrong key is not an error message, it is a screen full of garbage; the
+  fingerprint in the `note encryption keyring ready` boot line is how you tell the two apart
+  ([§9](docs/DEPLOY.md#9-troubleshooting)).
+* **Names and metadata stay plaintext, on purpose.** Usernames, folder and note names, timestamps, byte sizes and
+  word counts are readable in a dump. That is the accepted MVP limitation, not an oversight: the tree, the
+  listings and search have to work without decrypting a user's whole library on every page load, and
+  deterministic encryption of low-entropy fields would leak their equality patterns anyway. What the dump shows is
+  *that* a note called `taxes.md` exists and how big it is, not what is in it.
+* **Sessions are database rows, not self-describing tokens.** `HttpOnly`/`SameSite=Lax` cookies, a 32-byte
+  opaque token stored as its SHA-256 hash, rotated on login and password change, and logout that **deletes the
+  row** — so revocation is one `DELETE` and there is nothing to invalidate
+  ([ADR-0004](docs/adr/0004-session-cookies-vs-jwt.md)). Every mutation also carries a CSRF double-submit token
+  (`X-CSRF-Token` echoing a `note_csrf` cookie), with `Origin`/`Sec-Fetch-Site` checking the three credential
+  routes that cannot have a token yet. Login attempts are rate limited per username + address, with durable
+  `auth_attempts` evidence a restart does not erase.
+* **Forgotten password: a script on the host, because there is no email flow.**
+
+  ```bash
+  docker compose --env-file .env -f docker/compose.yml exec app \
+    node apps/server/dist/scripts/reset-password.js <username>
+  ```
+
+  It prompts without echoing, rewrites that user's password hash and deletes their sessions in one transaction,
+  and touches nothing else — folders, notes and settings are untouched, and an unknown username writes nothing and
+  exits non-zero. **Never delete a `users` row to "reset" an account**: every other `user_id` foreign key is
+  `ON DELETE CASCADE`, so that is the notes, followed by a `409` from `/setup`.
+* **TLS is not terminated here.** The app listens on plain HTTP on one port and expects to be fronted;
+  `docs/DEPLOY.md` §8 has the nginx block, the two variables that go with it (`TRUST_PROXY`, `SECURE_COOKIES`),
+  and why the app deliberately sends **no HSTS** header.
+* **A note you cannot read is never blank.** A stored body whose GCM tag does not verify answers `500 INTERNAL`
+  with the note id in the log, and never `content: ""` — because a client that received an empty string would
+  reasonably conclude it was allowed to overwrite the note.
+
+## What this build does not do
+
+**Not in this build** (each is a slice of the plan that did not land; the issue is not that they are hard, it is
+that they were not shipped — [ADR-0003](docs/adr/0003-editor-mode.md) and
+[`docs/ARCHITECTURE.md` §8](docs/ARCHITECTURE.md#8-where-the-build-differs-from-the-plan)):
+
+* **No note editor pane.** There is no `/app/note/<id>` page, so the UI cannot show or change a note body. Names,
+  folders, sizes and timestamps are all real; the text is written through the API (`PUT
+  /api/notes/:id/content`) or by `pnpm db:seed`.
+* **No search.** `GET /api/search` (plan PR-11) is not implemented, and there is no search page or `Ctrl/Cmd+K`
+  chord. The recent-notes list on `/app` is derived from the tree, not from a search endpoint.
+* **No create-note button.** The dialog, its generated `new-file-<msepoch>.md` name and its conflict handling are
+  built and tested, but nothing in the shell calls them; create notes through `POST /api/notes` for now.
+
+**Deliberately not in the MVP** (the backlog, [`docs/plans/mvp/MVP-FULL-PLAN.md` §3.2](docs/plans/mvp/MVP-FULL-PLAN.md)
+and [Track G](docs/plans/mvp/README.md#post-mvp-backlog-do-not-start-before-pr-20-merges)): passkeys/WebAuthn ·
+WYSIWYG ("Word-style") editing · trash / undo-delete / note history UI · attachments and images ·
+multi-user sharing and ACLs beyond `owner`/`member` · SSO/OIDC and 2FA · offline sync (PWA/IndexedDB) ·
+a command palette · tags, pinning and drag-and-drop (moves happen through a dialog) · notes as literal files on a
+volume, and FS-style export/import · `pg_trgm`/`tsvector` over an encrypted search index · backup automation and
+metrics/tracing · i18n · SSR or a static export of the SPA.
+
+## Documentation
+
+| | |
+| --- | --- |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The map: processes and boot order, the request path, the encryption boundary, the tree safety model, the autosave state machine, the keyboard map, CI, and every as-built delta. |
+| [`docs/adr/`](docs/adr/README.md) | Why it is shaped this way: Postgres as the only store · encryption at rest · Markdown as the canonical form · session cookies vs JWT · the monorepo and the one port. |
+| [`docs/DEPLOY.md`](docs/DEPLOY.md) | Operator runbook: the invocation, first deploy, the mounted-key variant, the configuration reference, backups, the restore drill, key rotation, upgrades, TLS, password recovery, troubleshooting. |
+| [`docs/API.md`](docs/API.md) | Every endpoint, status code and envelope rule, with the client-side half (autosave's retry and conflict contract) written down next to it. |
+| [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) | Tables, indexes, the invariants the server relies on and who enforces each one. |
+| [`docs/NAME-RULES.md`](docs/NAME-RULES.md) | The name rules: the character set, the 120-char cap, the `.md` rule, `new-file-<msepoch>`. |
+| [`AGENTS.md`](AGENTS.md) | For whoever (human or agent) edits the code next: the command list, the layout conventions, the invariants that are easy to break. |
+
+**The surface.** 24 HTTP operations are documented in `docs/API.md`'s 22-row contract table, and 23 of them are
+registered — verified against the compiled app with Fastify's `hasRoute`, and the one that is not is
+`GET /api/search` (plan PR-11, see [what this build does not do](#what-this-build-does-not-do)). Of the 23, `GET
+/api/notes/:id` and `PUT /api/notes/:id/content` are reachable only through the API, because nothing in the UI reads
+or writes a note body yet. `DELETE /api/users/:id` is a documented non-goal: destructive administration does not
+exist. Every write except the credential trio needs the session cookie **and** the `X-CSRF-Token` double-submit;
+`POST /api/auth/{setup,register,login}` are the exempt bootstrap calls.
+
+**Roadmap.** The MVP was executed from
+[`docs/plans/mvp/MVP-FULL-PLAN.md`](docs/plans/mvp/MVP-FULL-PLAN.md), which is kept as the historical plan of
+record — architecture, repository map, data model, API contract, security model, CI design, runbook and the
+PR-by-PR breakdown, with the deltas in [ADR-0003](docs/adr/0003-editor-mode.md) and
+[`docs/ARCHITECTURE.md` §8](docs/ARCHITECTURE.md#8-where-the-build-differs-from-the-plan). Each PR was also a
+self-contained work order in the same folder ([`MVP-01.md`](docs/plans/mvp/MVP-01.md) …
+[`MVP-20.md`](docs/plans/mvp/MVP-20.md), indexed by [`docs/plans/mvp/README.md`](docs/plans/mvp/README.md));
+post-MVP work is the PR-21…PR-30 backlog listed there and in that index.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

@@ -1,6 +1,10 @@
 # Note Taker — MVP Full Plan
 
-> Status: **plan of record** for the initial MVP. Every implementation PR in this repo should cite a PR ID from
+> Status: **implemented — the MVP shipped (PR-01…PR-20 merged), and this file is now the historical plan of record.**
+> It still holds the decisions, the traceability matrix and the backlog, and AGENTS.md keeps it authoritative *for
+> decisions*; the map of what the code is now is
+> [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md), and the reasons are [`../../adr/`](../../adr/README.md). Every
+> implementation PR in this repo should cite a PR ID from
 > [`§12 Work Breakdown`](#12-work-breakdown--pull-requests).
 > Source of requirements: [`README.md`](../../../README.md). This document is the single mapping of the whole
 > repository/website and is sliced into one PR per task.
@@ -9,7 +13,10 @@
 > (index: [`README.md`](README.md)). Each `MVP-NN.md` is the fully self-contained work order for one PR ID below — it
 > duplicates the context it needs, so a coding agent can implement that PR without loading this whole plan.
 >
-> Last updated: MVP planning phase, before any application code exists.
+> Last updated: **PR-20**, the documentation pass. Three slices of §12 did not land, and the rest of this file does
+> not say so anywhere except this note — read [`../../ARCHITECTURE.md` §8](../../ARCHITECTURE.md#8-where-the-build-differs-from-the-plan)
+> for the list (PR-11 search API, PR-13 editor pane, PR-17 search UI) before treating a §11/§14/§17 sentence as
+> describing shipped behaviour.
 
 ---
 

@@ -1,20 +1,41 @@
-See @README.md for initial pre-MVP information about this repo. 
+This file is the guide for whoever edits the code next — human or agent. The product itself is documented in
+[`README.md`](README.md); the shape of the code is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); the *reasons*
+are in [`docs/adr/`](docs/adr/README.md). Read those before this file's rules, then keep this file true: it is the
+one place that lists every command and every invariant a reviewer will point at.
 
 - When making changes, keep any relevant docs & agent instructions correct, in the same PR where changes are made.
-- MVP work breakdown: the plan of record is `docs/plans/mvp/MVP-FULL-PLAN.md`; each PR also has a self-contained work
-  order at `docs/plans/mvp/MVP-NN.md` (index: `docs/plans/mvp/README.md`). Work those briefs in dependency order, keep
-  the briefs and the plan in sync when a decision changes, and never start the post-MVP backlog (PR-21+) before PR-20
-  merges.
+  The doc half of that rule is per-area: a payload/status/`ETag` change edits
+  `docs/API.md` **and** `packages/contracts` in the same PR; a table/index/constraint change edits
+  `docs/DATA-MODEL.md`; a name-rule change edits `docs/NAME-RULES.md`; a new `docs/adr/` decision gets a number and a
+  row in that folder's index; anything that changes a *decision* also updates `docs/plans/mvp/MVP-FULL-PLAN.md`
+  **and** the affected `docs/plans/mvp/MVP-NN.md` brief(s) — the plan and the briefs are docs too, not read-only
+  background.
+- **Where the work orders live: `docs/plans/mvp/`.** `MVP-FULL-PLAN.md` is the plan of record (marked
+  *implemented*; it is now the historical record of decisions and the traceability matrix), `MVP-01.md` …
+  `MVP-20.md` are self-contained briefs (index: [`docs/plans/mvp/README.md`](docs/plans/mvp/README.md)), and each
+  brief's `Acceptance criteria` is what a PR must satisfy. Work the briefs in dependency order, keep them in sync
+  with the plan when a decision changes, and never start the post-MVP backlog (PR-21+) before PR-20 merges — which
+  is what the `docs/ARCHITECTURE.md` §8 "did not land" rows are about: a PR that ships one of those slices deletes
+  its row there, updates `README.md`'s "what this build does not do", and marks the brief implemented. Do not
+  "simplify" a not-landed slice into an existing PR.
 
 ## Commands
 
-Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `packageManager`):
+Two files define every command in this repository: the root `package.json`'s `scripts` (16) and the `Makefile`'s
+targets (16, `help` included, which is also the default). **The tables below are exhaustive against those two
+files, and that is a diff, not a vibe** — add a script or target without adding its row, or let a row describe a
+script that has changed, and it is a stale-command bug (PR-20's acceptance criterion). The workspace packages'
+own scripts are in the third table. Node 22 (see `.nvmrc`) and pnpm (pinned by `packageManager`), available since
+PR-01.
+
+### `pnpm` — the root `package.json` scripts
 
 | Command             | What it does                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm i`            | install the workspace (`apps/server`, `apps/web`, `packages/contracts`).                                                              |
 | `pnpm dev`          | `build:packages` (compiles `packages/contracts` to `dist`, which both apps import), then every app's `dev` in parallel: API on `:3000` (`tsx watch`), Vite on `:5173` proxying `/api`. |
 | `pnpm build`        | `build:packages` first, then `tsc` → `apps/server/dist` (no bundler), `vite build` → `apps/web/dist`.                                   |
+| `pnpm build:packages` | `tsc` → `packages/contracts/dist`, and nothing else. Load-bearing rather than a warm-up: the package resolves from its `dist` (§ below), so `typecheck`, `test` and `coverage` all need it to have run, and CI runs it as the first step of every job that typechecks or tests app code. While iterating on contracts, `pnpm --filter @note-taker/contracts build -- --watch` in a spare terminal. |
 | `pnpm lint`         | Biome checks: lint + formatting + import sorting.                                                                                       |
 | `pnpm format`       | Biome rewrites the same.                                                                                                               |
 | `pnpm typecheck`    | `tsc --noEmit` in every package; resolves `@note-taker/contracts` from its `dist`, so it only passes once `build:packages` has run. |
@@ -23,12 +44,71 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
 | `pnpm test:integration` | The `*.int.test.ts` suite (`apps/server/vitest.integration.config.ts`, PR-04) — the only suite that touches a database, so `make db-up` first. `src/test/setup.ts` applies the committed migration, then `resetDb()` truncates between tests, and the files run one at a time. It boots the app under test, which imports `@note-taker/contracts` from its `dist`, so `pnpm build:packages` (PR-05) has to have run. |
 | `pnpm coverage:integration` | The same with `--coverage`. This is what the `integration` CI job (PR-04) runs, and the `apps/server/src/{db,services,routes}` thresholds (plan §14's 80/80/75/80 — `db` armed by PR-04, `services`/`routes` by PR-09, **all raised to 85/85/85/85 by PR-19**) live in that config too, never in a CI flag. |
 | `pnpm test:e2e` | The Playwright suite and the MVP acceptance proof (PR-19 — `apps/web/playwright.config.ts`, `apps/web/e2e/*.spec.ts`): `pnpm build` first, then `NODE_ENV=test node apps/server/dist/index.js` is started as the `webServer`, so the browser is driven against the **compiled** app on the **one port** PR-18 ships (the SPA is served by PR-12's `static-spa`, the migration runs before `listen()`), against a throwaway Postgres. It needs a database and a browser: `make db-up` plus `pnpm --filter @note-taker/web exec playwright install chromium`. Local settings come from `process.env` → the gitignored repo-root `.env.test` (`DATABASE_URL`, `NOTE_ENCRYPTION_KEY`) → the throwaway defaults in `e2e/env.ts`; the CI `e2e` job supplies the same two values as job env, because the key is a non-secret test constant, not a secret. See the rules below before adding a spec. |
-| `pnpm db:generate` / `pnpm db:migrate` | drizzle-kit (PR-04), run in `apps/server`: generate the SQL into the committed `apps/server/migrations/`, or apply it. Both need a running Postgres; neither needs a `.env`. There is **no `db:push`**, by design (plan §5): the migration history is what ships. |
-| `pnpm db:seed` | The demo tree, idempotently (PR-09 — `apps/server/src/scripts/seed-demo.ts`, run with `NODE_ENV=development tsx`): the owner, the nested folders and the notes, **sealed with the keyring of the process that runs it** rather than a test key, and readable by the app afterwards. Needs a running Postgres; refuses `NODE_ENV=production` before it builds a keyring or opens a pool. It never truncates and never reseeds — a run reports `created`/`kept` per folder and note, so a second run on edited content is a no-op — and the password it prints is stored only as its argon2 hash. `src/scripts/seed-demo.int.test.ts` proves both halves. |
+| `pnpm db:generate` / `pnpm db:migrate` | drizzle-kit (PR-04), run in `apps/server`: generate the SQL into the committed `apps/server/migrations/`, or apply it. Both need a running Postgres; neither needs a `.env`. There is **no `db:push`**, by design (plan §5): the migration history is what ships. `db:generate` on an unchanged schema prints "No schema changes, nothing to migrate" and writes no file — a run that writes one is a schema change, and its `.sql` must be committed. |
+| `pnpm db:seed` | The demo tree, idempotently (PR-09 — `apps/server/src/scripts/seed-demo.ts`, run with `NODE_ENV=development tsx`): a `demo` **member** account (`member`, never `owner` — `users_one_owner_uidx` allows exactly one owner and `/api/auth/setup` claims it, so a seeded owner would make the first-run wizard impossible), the nested folders and the notes, **sealed with the keyring of the process that runs it** rather than a test key, and readable by the app afterwards. Needs a running Postgres; refuses `NODE_ENV=production` before it builds a keyring or opens a pool. It never truncates and never reseeds — a run reports `created`/`kept` per folder and note, so a second run on edited content is a no-op — and the password it prints (`demo` / `note-taker-demo`) is stored only as its argon2 hash. `src/scripts/seed-demo.int.test.ts` proves both halves. |
 | `pnpm generate:key` | Prints a fresh 32-byte note-encryption key as base64 on stdout, for `NOTE_ENCRYPTION_KEY` (PR-06, dev/CI only — root `scripts/generate-keys.ts`, run through the server workspace's `tsx`). A production host generates its key with the `docker run --rm node:22-slim node -e '…randomBytes(32)…'` one-liner instead, which PR-18's runbook documents. |
 | `pnpm check:env` | The production `.env` preflight (PR-18 — root `scripts/check-env.ts`, `NODE_ENV=production tsx`, which reads `DOTENV_PATH ?? <repo root>/.env` **as text with its own parser**). It is a linter, not a boot path: `loadDevEnvFile()` is a no-op in `production` by design and it would judge the shell rather than the file, so the preflight could not tell an operator anything about the file they were deploying. Its rules are `env.ts`'s production invariants plus the DSN carve-out (`check-env.ts`'s header): the file may carry `DATABASE_URL` **or** the `POSTGRES_*` trio, fails only with neither, warns when both disagree. Exit 1 on any problem. Nothing it reports is a secret: every value is reported by shape and length (`previewValue`, `previewLine`, `safeName`, `safeTag`, behind `looksLikeMaterial`), **whatever variable the value was typed into** — a key pasted into `SECURE_COOKIES`, or left on a line of its own (which parses as a variable *named* after the key), is still a key, and the failure output is pasted into tickets. `docs/DEPLOY.md` §4 is the table it enforces, and CI asserts all four fixtures, including that the two redaction ones still *fail* while printing neither the fixture key nor its first 20 characters. Because it reads only `.env`, an installation on §3's mounted-key variant is reported as keyless **by design**; §3 states the two ways to reconcile that, and which one you are on. |
-| `make prod-up` / `prod-down` / `prod-ps` / `prod-logs` / `prod-build` / `prod-config` | The production stack (`docker/compose.yml` + `docker/Dockerfile`, PR-18): `db` + `app`, **one** published port (`${HOST_PORT:-3000}:3000`), database unpublished, migrations run inside the app before `listen()`. `prod-config` is the parse-time preflight that fails naming `NOTE_ENCRYPTION_KEY` without contacting the daemon. `docs/DEPLOY.md` is the runbook and pins the same invocation; these targets are that command behind `make`, and unlike `db-*` they do **not** depend on `bootstrap-env`, because a production `.env` is generated (§2) and a copied `.env.example` has no key. |
-| `make db-up` / `db-down` / `db-reset` | Dev Postgres 16 in Docker (`docker/compose.dev.yml`, PR-02): start it (and wait for healthy), stop it, or recreate it with its volume. `make dev`/`build`/`test`/`coverage` are the `pnpm` equivalents behind one interface, and `make bootstrap-env` only creates `.env`. The database commands are `pnpm`-only (`pnpm db:generate`, `pnpm db:migrate`); `make` has no `db:*` target for them, and `pnpm db:seed` (PR-09) is a pnpm script for the same reason. |
+
+### `make` — the `Makefile`, one interface over the same things
+
+| Target | What it does |
+| ------ | ------------ |
+| `make` (default: `help`) | Prints the list of targets. It is the interface's own table; if it and this file disagree, the `Makefile` is right and this file is a bug. |
+| `make bootstrap-env` | `test -f .env \|\| cp .env.example .env`. Every target that passes `--env-file .env` (`db-up`, `db-down`, `db-reset`, `dev`) depends on it. |
+| `make db-up` / `db-down` / `db-reset` | Dev Postgres 16 (`postgres:16-alpine`, `docker/compose.dev.yml`, PR-02): start it (and wait for healthy), stop it, or recreate it with its volume. |
+| `make dev` / `build` / `test` / `coverage` | `pnpm dev` / `build` / `test` / `coverage`, so the repo root has a single interface. |
+| `make check-env` | `pnpm check:env`. It judges the *file*, so it is at its most useful when the shell has nothing in it. |
+| `make prod-config` / `prod-build` / `prod-up` / `prod-down` / `prod-ps` / `prod-logs` | The production stack (`docker/compose.yml` + `docker/Dockerfile`, PR-18): `db` + `app`, **one** published port (`${HOST_PORT:-3000}:3000`), database unpublished, migrations run inside the app before `listen()`. `prod-config` is the parse-time preflight that fails naming `NOTE_ENCRYPTION_KEY` without contacting the daemon. `docs/DEPLOY.md` is the runbook and pins the same invocation; these targets are that command behind `make`, and unlike `db-*` they do **not** depend on `bootstrap-env`, because a production `.env` is generated (§2) and a copied `.env.example` has no key. |
+
+There is **no `make` target for migrations or the seed** (`pnpm db:generate`, `pnpm db:migrate`, `pnpm db:seed`),
+and no `make test:integration`/`test:e2e`: those are pnpm scripts, and a `make` alias that quietly wrapped a
+half-command is worse than no alias. `pnpm coverage:integration` and `pnpm test:e2e` have no target either, on
+purpose — CI is their primary consumer, and both need a database the operator has to have started deliberately.
+
+### The workspace scripts (what the root scripts delegate to)
+
+Run any of these with `pnpm --filter <package> <script>`; the root scripts above are what CI and `make` run. There
+are **20** package scripts in all — 10 in `apps/server`, 6 in `apps/web`, 4 in `packages/contracts` — under the 11
+distinct names below.
+
+| Script | Where it exists | What it is |
+| ------ | ------------- | ---------- |
+| `dev` | `apps/server` (`NODE_ENV=development tsx watch src/index.ts`), `apps/web` (`vite`) | The two processes `pnpm dev` starts in parallel. |
+| `build` | all three — `apps/server` (`tsc -p tsconfig.build.json`, no bundler), `apps/web` (`vite build`), `packages/contracts` (`tsc -p tsconfig.json`) | `pnpm build` runs `build:packages` first, then the apps' `tsc`/`vite build`. |
+| `typecheck` | all three (`tsc --noEmit`; `packages/contracts` checks `tsconfig.test.json`) | Resolves `@note-taker/contracts` from its `dist`, so it only passes once `build:packages` has run. |
+| `test` | all three (`vitest run`) | The package's own unit config; `*.int.test.ts` excluded. |
+| `coverage` | all three (`vitest run --coverage`) | `apps/web` prefixes `VITEST_COVERAGE=1`, the switch `FolderTree.test.tsx`'s render-budget assertion reads — a repo-owned flag, not an environment to sniff. |
+| `db:generate` / `db:migrate` / `db:seed` | `apps/server` only | drizzle-kit generate/migrate and the demo seed, each with `NODE_ENV=development` on its own command line. No `db:push`. |
+| `test:integration` / `coverage:integration` | `apps/server` only | The `*.int.test.ts` suite and its `--coverage` twin, both `NODE_ENV=test`, both on `vitest.integration.config.ts`. |
+| `test:e2e` | `apps/web` only (`playwright test --config playwright.config.ts`) | The Playwright tier; the root script builds first, so this package-level one does **not**, and it expects the compiled app to exist. |
+
+The only knob on `apps/web`'s dev command is `VITE_API_TARGET` (the `/api` proxy target, default
+`http://127.0.0.1:3000`); the dev server itself is pinned to `:5173` with `strictPort: true`, and `HOST`/`PORT`
+belong to the **API** process (`apps/server/src/env.ts`), which is the one that has an env contract at all.
+
+## Layout conventions
+
+The ones a reviewer points at, from the repo map in the plan (§7) and from every PR's review so far:
+
+* **One id generator.** `newId()` in `apps/server/src/db/ids.ts` (UUIDv7 via `uuid`'s `v7`). Nothing else mints an
+  id, and `gen_random_uuid()` stays unused (`docs/DATA-MODEL.md` §1, §8).
+* **A DB-backed test is `*.int.test.ts` and nothing else.** The unit configs exclude that suffix and the integration
+  config includes nothing but it. Name a file that way and it needs a database; name it that way *by accident* and
+  the `unit` CI job goes red, which is the point.
+* **Anything a UI test needs has a `data-testid`.** Rows are `<row>` / `<row>-<field>` / `<field>-error`; Playwright
+  specs select through hooks and never by structure. A missing hook gets added in the PR that needs it.
+* **Docs change in the same PR as the thing they describe** — see the doc-half rule at the top of this file.
+  `docs/API.md` and `docs/NAME-RULES.md` are the prose half of the same contract as `packages/contracts`.
+* **Merge-conflict hotspots take add-only edits**: `apps/server/src/app.ts` (route registration), the root
+  `package.json` (`scripts`), `apps/server/src/db/schema.ts`, `apps/web/src/components/ui/*`,
+  `apps/web/src/styles/globals.css`. One route module per PR, one script per PR, one new token per CSS file.
+* **`apps/web/src/routeTree.gen.ts` is generated** by the TanStack Router plugin (`pnpm dev`/`pnpm build`): commit
+  its diff, never hand-edit it, and keep the `*` route last.
+
+## Invariants
+
+These are the rules the existing code exists to enforce. Each one is load-bearing and most have a test that names
+them; breaking one is a review comment you can predict.
 
 - **Compose is always invoked with both flags, from the repo root**:
   `docker compose --env-file .env -f docker/compose.dev.yml <up|down|…>` (and, since PR-18,
@@ -214,13 +294,15 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   `guardNavigation(pathname)` in `src/features/auth/session.tsx`, which reads the auth snapshot out of the
   **`queryClient` singleton** under `queryKeys.authStatus` / `queryKeys.authSession` and applies the §4 table
   (`decideNavigation` is that table as a pure function — add a row there, never a per-page check). A page
-  component never redirects: **PR-12 deleted `routes/welcome.tsx`**, PR-08's placeholder home, so every signed-in
+  component never redirects: **PR-12 deleted `routes/welcome.tsx`**, PR-08's stand-in home page, so every signed-in
   landing and redirect is `/app` and a bookmark to `/welcome` is just another unknown path that lands there. The
   guard failing is not an error — a dead API reads "signed out, nothing installed", which lands on `/login`,
   the one page that can then explain the dead network by trying.
 - **`/app` is guarded as a subtree, and its layout is `routes/app/route.tsx`** (PR-12): the guard matches the
-  prefix plus `/` (`isAppPath`), so `/app/settings`, `/app/search` and `/app/note/$noteId` need no route of their
-  own to be let through — a per-page check for each child is what that rule exists to prevent. `routes/app/route.tsx`
+  prefix plus `/` (`isAppPath`), so a child of `/app` needs no route of its own to be let through — today that is
+  `routes/app/index.tsx` and `routes/app/settings.tsx`, and it is the reason `routes/app/note/$noteId.tsx` (PR-13)
+  and `routes/app/search.tsx` (PR-17) will need no guard edit when they land; a per-page check for each child is what
+  that rule exists to prevent. `routes/app/route.tsx`
   is TanStack Router's directory layout route (`__layout.tsx` is the Next.js habit the router does not read); it
   renders `AppShell` + `Sidebar` and every child renders `<Outlet/>` inside it. The `*` route must stay last in
   `routeTree.gen.ts` and `/apple` is asserted not to match `/app`.
@@ -257,7 +339,8 @@ Available since PR-01 (Node 22 — see `.nvmrc` — and pnpm, pinned by `package
   is the server's `depth`: a 100-level chain costs 100 indents, which is the §9.2 #13 cap's problem, not the
   sidebar's, and nothing here re-derives it), the descendant set (legal-move pruning and the count a delete
   warning owes), the
-  breadcrumbs and `recentNotes` (PR-11's `/api/search/recent` mirror, so the shell does not re-derive recency).
+  breadcrumbs and `recentNotes` (recency is derived from `GET /api/tree` by `contentUpdatedAt`, newest first; there
+  is no recency endpoint and no `/api/search/recent`, so the shell does not re-derive it a second time).
   `tree.mutations.ts` imports `moveIsBlocked` from that same module, so **an illegal move is refused before
   `fetch`** — the server stays the authority and still answers 409. Optimistic writes are
   `react-query`'s `onMutate` on `['tree', userId]`; each of `applyRename`/`applyMove`/`applyDelete` returns the

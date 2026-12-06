@@ -3,6 +3,15 @@
 > **Task ID:** `PR-13` · **Branch:** `feat/pr-13-editor` · **Size:** L (3–4 days) · **Depends on:** PR-12, PR-10 (merged)
 > **Track:** E UI · **Review gate:** M3 (with PR-14…17) · **Unblocks:** PR-14, PR-15, PR-17
 > **ADR:** ADR-0003 (editor mode: raw Markdown + preview + toolbar) is written by **PR-20**; this PR implements it.
+>
+> **Status (PR-20): not implemented.** There is no `routes/app/note/$noteId.tsx`, and none of this brief's editor
+> dependencies (`@uiw/react-codemirror`, `react-markdown`, `remark-gfm`, `rehype-sanitize`) is installed. Consequences
+> to expect when you pick it up: PR-14's engine (`lib/autosave.ts`, `features/notes/useAutosave.ts`) and PR-15's
+> `takesEditorFocus` caret hand-off (`features/notes/open-note.ts`) are built and have no host, and four scenarios in
+> `apps/web/e2e/{notes,autosave}.spec.ts` are `test.fixme` naming this file — turning one green is deleting the word
+> `fixme`. ADR-0003's storage contract (Markdown text, `stripMd`/`withMd`, the CSP style concession) is already in the
+> code. After merging, update `docs/API.md`'s client-write row, delete this brief's row in [`README.md`](README.md)
+> (this folder's index) and the matching row in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md) §8.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 

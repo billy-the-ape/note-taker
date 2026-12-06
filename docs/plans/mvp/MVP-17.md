@@ -3,6 +3,14 @@
 > **Task ID:** `PR-17` · **Branch:** `feat/pr-17-search-ui` · **Size:** S (≤ ½ day)
 > **Depends on:** PR-11, PR-12, PR-13 (merged) — a search result must open the note, and the note route belongs to PR-13
 > **Track:** E UI · **Review gate:** M3 (**this PR closes M3**: the product is usable end-to-end in a browser)
+>
+> **Status (PR-20): not implemented, and blocked on PR-11 and PR-13.** There is no `routes/app/search.tsx`, no search
+> box in `TopBar`, and no `Ctrl/Cmd+K` handler anywhere in `apps/web/src` — the chord is unbound, so the
+> editor-scoped-vs-shell-scoped precedence rule in the plan §11.5 is a rule about code that does not exist yet (it
+> still binds the day this lands: while the editor has focus, its keymap owns the chord). Implement PR-11 and PR-13
+> first, then this brief, then delete its row in [`README.md`](README.md) (this folder's index) and the matching row
+> in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md) §8; `docs/API.md` #21 stops saying *not implemented* in the same
+> PR.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 

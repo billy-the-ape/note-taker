@@ -138,8 +138,9 @@ does not verify raises instead of serving an empty note. `key_version` means *th
 long as that key sits in `NOTE_ENCRYPTION_KEY_PREVIOUS` (decrypt-only), and the explicit
 `NOTE_ENCRYPTION_KEY_VERSION` exists so a rotation never has to infer the current version from that map.
 `apps/server/src/scripts/rotate-note-key.ts` rewrites rows onto the current version so the old entry can
-eventually be dropped. Losing the current key makes every note body unrecoverable; that is ADR-0002's (PR-20)
-accepted trade and PR-18's backup drill, not a bug this schema can fix.
+eventually be dropped. Losing the current key makes every note body unrecoverable; that is
+[`ADR-0002`](adr/0002-encryption-at-rest.md)'s accepted trade and [`DEPLOY.md`](DEPLOY.md) §5's backup drill, not a
+bug this schema can fix.
 
 ### `settings`
 

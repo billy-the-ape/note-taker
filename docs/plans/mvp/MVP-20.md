@@ -5,6 +5,15 @@
 > **Review gate:** M4 — **this PR is the MVP** ("one `docker compose up`, e2e-proven, documented")
 > **Docs rule note:** every earlier PR already updated the commands it changed (PR-01 seeded `AGENTS.md`); **this PR
 > consolidates** those accumulated edits. It is not the first PR allowed to touch the docs.
+>
+> **Status note (written while executing this brief).** §2's premise "PR-01…PR-19 merged" was wrong in the one way a
+> documentation pass cannot write around: **PR-11 (search API), PR-13 (the editor pane) and PR-17 (search UI) never
+> landed**, and PR-14's engine and PR-15's dialog ship without a host. The deliverables below therefore do what §1 asks
+> — describe the repository as it is — which means: `docs/API.md` #21 keeps its row and says *not implemented*;
+> ADR-0003 records Markdown-as-canonical as the decision the storage and the API are committed to and states in its
+> **Status** section that the pane is missing; `docs/ARCHITECTURE.md` §8 is the full delta table; `README.md` has a
+> "not in this build" list next to the deliberate non-goals; and the three briefs carry a status banner. The
+> acceptance criteria are otherwise met as written.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 

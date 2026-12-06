@@ -2,6 +2,12 @@
 
 > **Task ID:** `PR-11` · **Branch:** `feat/pr-11-search-api` · **Size:** M (1–2 days) · **Depends on:** PR-10 (merged)
 > **Track:** D Domain API (strict order 09 → 10 → 11) · **Review gate:** M2 (closes M2) · **Unblocks:** PR-17 (search UI)
+>
+> **Status (PR-20): not implemented.** The server registers no search route; `ROUTES.search` and
+> `packages/contracts/src/search.schemas.ts` are committed and unused, and `GET /api/search` answers the envelope's
+> `NOT_FOUND`. Work this brief as written, then update `docs/API.md` #21, delete the PR-11 row in
+> [`README.md`](README.md) (this folder's index), and delete the matching row in
+> [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md) §8.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 

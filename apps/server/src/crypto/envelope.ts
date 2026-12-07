@@ -2,8 +2,9 @@
  * The envelope: one note body, AES-256-GCM (docs/plans/mvp/MVP-06.md §5, plan Appendix A.3).
  *
  * ADR-0002 — the decision record for this module (why per-record AES-256-GCM rather than `pgcrypto`, an
- * encrypted volume, or field-level encryption) lands at `docs/adr/0002-encryption-at-rest.md` with **PR-20**,
- * which owns `docs/adr/` (plan §7 maps every file to one PR); this comment is the pointer it lands at.
+ * encrypted volume, or field-level encryption) is `docs/adr/0002-encryption-at-rest.md`, written by **PR-20**,
+ * which owns `docs/adr/` (plan §7 maps every file to one PR). Read that file before changing what this one
+ * promises; the two are the same decision in two registers.
  *
  * What this module owns:
  *

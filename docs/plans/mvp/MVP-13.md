@@ -3,6 +3,15 @@
 > **Task ID:** `PR-13` · **Branch:** `feat/pr-13-editor` · **Size:** L (3–4 days) · **Depends on:** PR-12, PR-10 (merged)
 > **Track:** E UI · **Review gate:** M3 (with PR-14…17) · **Unblocks:** PR-14, PR-15, PR-17
 > **ADR:** ADR-0003 (editor mode: raw Markdown + preview + toolbar) is written by **PR-20**; this PR implements it.
+>
+> **Status: implemented** — `feat/pr-13-editor`, merged into `main` as PR-13. `routes/app/note.$noteId.tsx` (flat
+> filename, not a `note/` directory), `components/editor/{EditorPane,MarkdownEditor,EditorToolbar,PreviewPane}.tsx` and
+> `lib/{markdown,editorMode,note-size}.ts` are all here, so PR-14's engine and PR-15's `takesEditorFocus` caret hand-off
+> have their host and the editor `test.fixme`s PR-19 left were deleted. **Four decisions moved during implementation,
+> and §10 of this brief is the record of them** — the buffer is a `<textarea>` rather than CodeMirror, `note-title` is a
+> heading read from the tree cache rather than a second name field, PR-12's note summary moved onto this page, and three
+> e2e assertions became `toHaveValue`. ADR-0003's storage contract (Markdown text, `stripMd`/`withMd`, the CSP style
+> concession) is exactly what shipped.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 
@@ -130,7 +139,7 @@ split|write|preview modes, sanitize via rehype-sanitize, byte counter + 900 KiB 
 
 ---
 
-## 9. What PR-13 actually shipped, where it differed from this brief
+## 10. What PR-13 actually shipped, where it differed from this brief
 
 Implemented on `feat/pr-13-editor`. Four decisions moved during implementation; each is a plan change, so it is
 recorded here rather than only in code comments.

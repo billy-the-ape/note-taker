@@ -16,6 +16,28 @@ This folder holds the MVP work breakdown as **one self-contained brief per PR**,
 4. If a PR changes a decision, update `MVP-FULL-PLAN.md` **and** the affected brief(s) in the same PR — the same-PR docs
    rule in `AGENTS.md` applies to the plan too.
 
+## Status — the MVP shipped, and three briefs did not
+
+`MVP-FULL-PLAN.md` is marked **implemented**: the MVP (PR-01…PR-20) is merged, and PR-20 was this documentation pass.
+All twenty briefs shipped. Three of them shipped **late**, which is worth recording because the docs pass branched
+before them and had to describe the repository without them:
+
+| Brief | Built | Merged | Note for a reader of the plan |
+| --- | --- | --- | --- |
+| [`MVP-11.md`](MVP-11.md) | `GET /api/search` (names in SQL, bodies in-process) | after PR-20 branched | `docs/API.md` #21 is the contract; the accent-fold asymmetry and the 500-note window are in it, and the folded index is backlog PR-29 |
+| [`MVP-13.md`](MVP-13.md) | `routes/app/note.$noteId.tsx`, the Markdown toolbar, the sanitized preview | after PR-20 branched | **§10 records the four decisions that moved**, including that the buffer is a `<textarea>` and not CodeMirror |
+| [`MVP-17.md`](MVP-17.md) | `routes/app/search.tsx`, the `TopBar` entry, the `Ctrl/Cmd+K` chord | after PR-20 branched | the chord is a bubble-phase `document` listener that yields to any focused text control |
+
+One thing in this build is **built, tested, and mounted by nobody**: PR-15's `useNewNoteDialog()` — the dialog, its
+generated name and its conflict branch exist, but no shell component calls the hook, so there is no new-note trigger in
+the running app and `apps/web/e2e/notes.spec.ts` still carries the suite's only `test.fixme`. PR-14's autosave engine
+had the same problem until PR-13 landed its page. The as-built truth is
+[`../../ARCHITECTURE.md` §8](../../ARCHITECTURE.md#8-where-the-build-differs-from-the-plan) and the
+[README](../../../README.md#what-this-build-does-not-do).
+
+Giving the dialog a trigger is a normal feature PR: mount `useNewNoteDialog()` in the shell, then delete this
+paragraph, the `ARCHITECTURE.md` §8 row and the `test.fixme` — which is what `MVP-19.md` §7 says a `fixme` is for.
+
 ## Task index
 
 | Brief | PR | Task | Branch | Size | Depends on | Input est. | Output est. |
@@ -75,13 +97,13 @@ PR-09/PR-10 carry the HTTP-level versions).
 
 ## Review gates
 
-| Gate | After | What must be true |
-| --- | --- | --- |
-| M0 | PR-03 | repo clones, CI real, `pnpm dev` serves something |
-| M1 | PR-08 | setup → login → `/welcome` → logout on a real DB, in Docker, in CI |
-| M2 | PR-11 | the whole domain drivable over the API with tests |
-| M3 | PR-17 | the product usable end-to-end in a browser |
-| M4 | PR-20 | **MVP**: one `docker compose up`, e2e-proven, documented |
+| Gate | After | What must be true | Result |
+| --- | --- | --- | --- |
+| M0 | PR-03 | repo clones, CI real, `pnpm dev` serves something | met |
+| M1 | PR-08 | setup → login → `/welcome` → logout on a real DB, in Docker, in CI | met (`/welcome` was replaced by `/app` in PR-12) |
+| M2 | PR-11 | the whole domain drivable over the API with tests | met — including #21, `GET /api/search`, which landed after PR-20 branched |
+| M3 | PR-17 | the product usable end-to-end in a browser | met — auth, the tree, settings, the note editor and search are all drivable in Chromium |
+| M4 | PR-20 | **MVP**: one `docker compose up`, e2e-proven, documented | met — `docker compose --env-file .env -f docker/compose.yml up -d`, `pnpm test:e2e` including the ciphertext scenario, and the docs pass this folder is part of |
 
 ## Merge-conflict hotspots
 

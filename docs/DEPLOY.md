@@ -17,6 +17,9 @@ thing under review.
   DSN, and a required `NOTE_ENCRYPTION_KEY`.
 * The preflight: `pnpm check:env` — [`.env.example`](../.env.example) is the template,
   §4 below is the reference it enforces.
+* The machine it runs, and the reasons: [`ARCHITECTURE.md`](ARCHITECTURE.md) (the as-built map — boot order,
+  processes, CI) and [`adr/`](adr/README.md) (why storage, encryption, sessions and the one-port image are shaped
+  this way). Neither is required reading to deploy; both explain what a §9 symptom means.
 
 There is no registry: nothing in this repository pushes an image. You build it on the host that runs it.
 
@@ -445,7 +448,8 @@ docker compose --env-file .env -f docker/compose.yml exec -T db pg_dump -U "$POS
 corrupts it. Any command in this file whose stdout is piped or redirected gets `-T` for the same reason.
 
 **Plus the key.** Every note body in that dump is AES-256-GCM ciphertext
-(`docs/DATA-MODEL.md`, ADR-0002). A database backup without the key is an archive of noise. So the backup
+([`DATA-MODEL.md`](DATA-MODEL.md), [ADR-0002](adr/0002-encryption-at-rest.md)). A database backup without the key is
+an archive of noise. So the backup
 set is the dump **and** one of:
 
 * the repo-root `.env` (which holds `NOTE_ENCRYPTION_KEY`, and — during a rotation only — the

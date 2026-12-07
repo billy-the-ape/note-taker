@@ -2,6 +2,13 @@
 
 > **Task ID:** `PR-11` · **Branch:** `feat/pr-11-search-api` · **Size:** M (1–2 days) · **Depends on:** PR-10 (merged)
 > **Track:** D Domain API (strict order 09 → 10 → 11) · **Review gate:** M2 (closes M2) · **Unblocks:** PR-17 (search UI)
+>
+> **Status: implemented** — `feat/pr-11-search-api`, merged into `main` as PR-11. `routes/search.routes.ts` and
+> `services/search.service.ts` register `GET /api/search` (`docs/API.md` #21 documents the two-pass contract: SQL over
+> names and folder names, then a decrypting pass over at most 500 of the caller's most recently updated notes, scored
+> name-hit › body-hit › recency, with the NFD accent-fold asymmetry pinned by its own integration test). The follow-ups
+> it deliberately left are the folded generated column (backlog PR-29) and the recency list, which PR-12 derives from
+> `GET /api/tree` instead — there is no `/api/search/recent`.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 

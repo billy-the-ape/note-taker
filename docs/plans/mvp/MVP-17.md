@@ -3,6 +3,12 @@
 > **Task ID:** `PR-17` · **Branch:** `feat/pr-17-search-ui` · **Size:** S (≤ ½ day)
 > **Depends on:** PR-11, PR-12, PR-13 (merged) — a search result must open the note, and the note route belongs to PR-13
 > **Track:** E UI · **Review gate:** M3 (**this PR closes M3**: the product is usable end-to-end in a browser)
+>
+> **Status: implemented** — `feat/pr-17-search-ui`, merged into `main` as PR-17. `routes/app/search.tsx` reads a
+> shareable `?q=` from the URL, `features/search/{search.api,search.queries,search-page,search-results,highlight}.ts(x)`
+> drive it, `TopBar` carries the entry, and `useSearchChord.ts` owns the one shell-wide `Ctrl/Cmd+K` — a **bubble-phase**
+> `document` listener that yields whenever a text control has focus, which is how the plan §11.5 precedence rule (the
+> editor keeps the chord while it is focused) survives. `docs/API.md` #21 documents the endpoint it consumes.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 
@@ -103,7 +109,7 @@ reads this section rather than the diff.
 | Keyboard selection (↑ ↓ `Enter`) | `search-page.test.tsx`: down through the rows, saturating at the end, up into the box, `Enter` opening the row the keyboard is on, `Enter` in the box opening the top hit — and the two cases a first version got wrong: `Shift+Tab` back into the box re-points the arrows and keeps `Enter` alive, and `Enter` while the box is ahead of the address bar runs *that* query at once rather than opening a row of the previous one |
 | Coverage unchanged or better | `pnpm --filter @note-taker/web coverage`: `features/search` 99.38/95.61/100/100 (only `search-page.tsx`\'s two defensive branches left, each named in the source), overall `apps/web/src` 95.04% statements (floor 65), `src/lib` and its 85/85/85/85 row included |
 
-- **§2/§5 name CodeMirror; PR-13 shipped a textarea** (`MVP-13.md` §9). The precedence rule survives the
+- **§2/§5 name CodeMirror; PR-13 shipped a textarea** (`MVP-13.md` §10). The precedence rule survives the
   substitution and is in fact *simpler* than the brief assumed: PR-13's keymap calls `stopPropagation()`, so the
   shell's `document` listener — deliberately in the **bubble** phase — never hears the chord from the buffer.
   `features/search/useSearchChord.ts` does not stop there: it also yields while the focused element is

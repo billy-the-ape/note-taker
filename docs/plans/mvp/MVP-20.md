@@ -6,14 +6,19 @@
 > **Docs rule note:** every earlier PR already updated the commands it changed (PR-01 seeded `AGENTS.md`); **this PR
 > consolidates** those accumulated edits. It is not the first PR allowed to touch the docs.
 >
-> **Status note (written while executing this brief).** §2's premise "PR-01…PR-19 merged" was wrong in the one way a
-> documentation pass cannot write around: **PR-11 (search API), PR-13 (the editor pane) and PR-17 (search UI) never
-> landed**, and PR-14's engine and PR-15's dialog ship without a host. The deliverables below therefore do what §1 asks
-> — describe the repository as it is — which means: `docs/API.md` #21 keeps its row and says *not implemented*;
-> ADR-0003 records Markdown-as-canonical as the decision the storage and the API are committed to and states in its
-> **Status** section that the pane is missing; `docs/ARCHITECTURE.md` §8 is the full delta table; `README.md` has a
-> "not in this build" list next to the deliberate non-goals; and the three briefs carry a status banner. The
-> acceptance criteria are otherwise met as written.
+> **Status note (written while executing this brief, amended when it merged).** §2's premise "PR-01…PR-19 merged" was
+> wrong in the one way a documentation pass cannot write around: at the commit this brief was executed from, **PR-11
+> (search API), PR-13 (the editor pane) and PR-17 (search UI) had not landed**, and PR-14's engine and PR-15's dialog
+> shipped without a host. The deliverables therefore did what §1 asks — describe the repository as it *was* — which
+> meant `docs/API.md` #21 saying *not implemented*, an ADR-0003 **Status** section recording that the pane was missing,
+> a `docs/ARCHITECTURE.md` §8 delta table, a "not in this build" list in `README.md`, and a status banner on each of the
+> three briefs.
+>
+> Those three slices then merged into `main` (PR-13, PR-11, PR-17) while this PR was in review, so the conflict
+> resolution re-derived every one of those statements: #21 is the implemented two-pass contract, ADR-0003 is **accepted
+> and implemented** (with the `<textarea>` substitution PR-13 recorded in its own §10), §8 is down to the deltas that are
+> still true, and the briefs say *implemented*. What still survives this pass is the rule it was written to encode: a
+> docs pass describes the code, and the place a reader is sent to check that claim is `docs/ARCHITECTURE.md` §8.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 

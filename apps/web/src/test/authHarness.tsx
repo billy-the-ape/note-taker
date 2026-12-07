@@ -49,6 +49,16 @@ export interface Installation {
    * tree endpoint says so.
    */
   readonly tree?: TreeServer | true;
+  /**
+   * Extra routes this boot answers, by `` `${method} ${path}` `` — the shape `fakeApi`'s table is keyed by, so
+   * the path has no query string in it (`GET /api/search`, not `GET /api/search?q=plan`).
+   *
+   * It exists for the endpoints `treeApi` does not model: PR-17's `GET /api/search` is the first one, and
+   * `test/searchApi.ts` is its model. Entries here win over both the auth stubs above and the tree model below,
+   * which is what lets one test say "answer *this* route differently today" — and, in the other direction, what
+   * makes a missing entry answer the model's `no stub` 500 rather than quietly succeed.
+   */
+  readonly routes?: Readonly<Record<string, Stub>>;
 }
 
 export interface BootedApp {
@@ -111,6 +121,9 @@ export async function bootAuth(path: string, install: Installation = {}): Promis
         return { status: 204 };
       });
   }
+  // Last, so a test's own table wins: the auth pair and the tree model are defaults, and the only way a test
+  // can say "today this one answers differently" is for its entry to be the one that is consulted.
+  if (install.routes !== undefined) Object.assign(routes, install.routes);
 
   // One model, wired to the fake *and* handed back: a test that queues a failure on the handle it was given
   // must be queueing it on the thing that answers the requests.

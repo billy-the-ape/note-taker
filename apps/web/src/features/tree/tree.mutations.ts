@@ -28,6 +28,7 @@ import type { FolderNode, NoteNode, TreeResponse } from '@note-taker/contracts';
 import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../../lib/api';
+import { invalidateSearches } from '../../lib/queryClient';
 import { failureMessage } from '../auth/auth.api';
 import { useSession } from '../auth/useSession';
 import { createFolder, deleteFolder, deleteNote, patchFolder, patchNote } from './tree.api';
@@ -193,8 +194,12 @@ function useTreeMutation<TVars, TRes>(options: {
     // Not `onSuccess`: a rejected mutation changed the server's answer about the tree too (a rename that
     // lost a race, a delete that hit the emptiness gate), and an invalidating refetch is how the cache finds
     // out about the version of the tree that actually exists.
+    //
+    // The searches go stale in the same breath (PR-17): a rename or a delete is a fact about the corpus, not
+    // about one `q`, and a result list that names a row this mutation destroyed is a row that 404s on click.
     onSettled: () => {
       void client.invalidateQueries({ queryKey: key });
+      void invalidateSearches(client);
     },
   });
 }

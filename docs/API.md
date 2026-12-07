@@ -10,15 +10,12 @@ response body against the schema it names. Nothing generates this file and no CI
 routes: it is maintained by hand, and `AGENTS.md` requires it to change in the same PR as the contract it
 describes.
 
-> **Status (as of PR-20).** Rows 1–20 and 22 are implemented and served; row 21, `GET /api/search`, is **not**.
-> PR-11 did not land, so the server registers no search route: `ROUTES.search` and
-> `packages/contracts/src/search.schemas.ts` are a contract with no handler, and `/api/search` answers the
-> `NOT_FOUND` envelope that every unknown path gets — which is the shape row 21 asserts today. The "Lands in"
-> column names the PR that put each row there. Of the UI PRs, **PR-08**, **PR-12**, **PR-15** and **PR-16** are here
-> and consume most of this table; **PR-13** (the editor page) and **PR-17** (the search page) are not, so nothing in
-> the running browser calls #17/#18 (a note's content) or #21 — the modules that would
-> (`apps/web/src/features/notes/*`) are built and unit-tested but mounted by no page, as recorded in
-> [`ARCHITECTURE.md` §8](ARCHITECTURE.md#8-where-the-build-differs-from-the-plan).
+> **Status.** Everything below is implemented: `apps/server` serves rows 1–22 today (the search endpoint, row 21,
+> arrived with **PR-11**), and the "Lands in" column says which PR put each one there. The UI PRs (**PR-08**,
+> **PR-12…PR-17**) only consume it — with one exception worth knowing before you look for a button: the new-note
+> dialog is merged but mounted by nothing, which is the single row of
+> [`ARCHITECTURE.md` §8](ARCHITECTURE.md#8-where-the-build-differs-from-the-plan) that a browser can still notice.
+> An unknown path answers the envelope with `NOT_FOUND`, which is the shape every route keeps.
 
 ## Conventions
 
@@ -31,7 +28,7 @@ describes.
 | CSRF | Every mutation (`POST`/`PUT`/`PATCH`/`DELETE`) carries `X-CSRF-Token`, echoing the non-`HttpOnly` `note_csrf` cookie (`Max-Age` 1 day, shorter than the session). `GET /api/auth/status` issues it, and every `setup`/`login`/`register`/`logout` response re-issues a fresh one, so it is never older than the browser session carrying it. `login`/`setup`/`register` are exempt (`CSRF_EXEMPT_ROUTES`) and guarded by `Origin`/`Sec-Fetch-Site` instead (**PR-07**). The pair is deliberately **not** bound to a `sessions` row: double-submit equality plus the origin check is what does the binding in a single-instance MVP. The origin a request is measured against is the API's own `protocol` + `Host`; with `TRUST_PROXY=true` the `X-Forwarded-Host`/`X-Forwarded-Proto` pair wins (its **last** value), because a proxy that rewrites `Host` — nginx's default `proxy_set_header Host $proxy_host`, and this repo's own dev proxy until PR-07's review — would otherwise answer every same-origin browser mutation with `403`. `apps/web/vite.config.ts` therefore pins `changeOrigin: false`, and a proxy in front of a deployed instance has to pass `Host` through or send both forwarded headers. Trusting the forwarded host is not a blanket pass: an `Origin` that differs from it is still refused. |
 | Payload cap | 1 MiB request body (Fastify `bodyLimit`) → `PAYLOAD_TOO_LARGE` (413). The UI warns at 900 KiB. It is one app-level cap (`MAX_NOTE_BYTES`, `apps/server/src/app.ts`) rather than a per-route one, so a note cannot be written past it by any route; the schema refuses an over-cap `content` too, which is the door an internal caller — one that reaches the service without a transport — meets instead (**PR-10**). |
 | Concurrency | `GET /api/notes/:id` answers `ETag: W/"v<version>"`, and `PUT /api/notes/:id/content` answers the new one with its `200`. `If-Match` on that write is **optional**: absent means the body's `baseVersion` decides on its own, `*` means "whatever is there", and a tag naming a version other than the one being written against refuses the request without writing — as `VERSION_CONFLICT` (or `404`), never as a `412` this API has no code for. Both halves of that precondition are bounded by the same `int4` ceiling (`MAX_NOTE_VERSION`), so neither can carry a number the version column could never hold (**PR-10**). |
-| Client write | The only writer of a note body is PR-14's autosave engine (`apps/web/src/lib/autosave.ts`), so the client's side of #18 belongs here. (As built the engine is complete and covered but mounted by no page — its page is PR-13, so today the only writers of `content` are `POST /api/notes`, `PUT …/content` from a non-browser client, and `pnpm db:seed`. Everything below is what the endpoint is specified against, and what its integration tests assert.) Every `PUT` carries `baseVersion` = the last version that client has seen. A `5xx` or a transport failure is retried up to five times by re-sending **the identical request** (1 s, 2 s, 4 s, 8 s, 30 s — the same bytes and the same `baseVersion`, which is what makes the next bullet sound). While one of those replies is missing, nothing newer leaves: a flush that arrives mid-backoff (a `blur`, a note switch, `visibilitychange → hidden`, `Ctrl/Cmd+S`) sends the owed request instead of the newest buffer, so the client never mistakes its own earlier write for a second writer; `Ctrl/Cmd+S` and *Retry* from the spent-budget `error` state are the one flush that re-funds the five-attempt schedule, and any flush that goes out clears the previous failure, because the pill reads the failure before the state and must not describe a dead cycle over a live request. A `409 VERSION_CONFLICT` whose `data.content` equals the bytes that went out is read as "the write landed and only the reply was lost": the client adopts `data.version` and keeps typing instead of showing a conflict over text the server already holds; a payload that differs is the real second writer and becomes the conflict UI. The writes that leave from an exiting page are the unload pair — `visibilitychange → hidden` and `pagehide`, both `fetch(…, { keepalive: true })` with the same `PUT` and the same `X-CSRF-Token` (which is why it is `fetch` and not `navigator.sendBeacon`, unable to set headers), and hidden first, because a closing tab hides before `pagehide` and an ordinary request started there is aborted by the unload — and, for `hidden` only, when no reply is owed, because the ordinary `hidden` is a tab switch whose page survives to read the answer. They are attempted only for a request **body** of at most 60 KiB, since browsers cap a `keepalive` body near 64 KiB and JSON escaping turns a 58 KiB buffer of quotes into a ~116 KiB body the browser refuses before it leaves; over that nothing is attempted and the browser's own dirty-guard prompt covers the buffer (**PR-14**). |
+| Client write | The only writer of a note body is PR-14's autosave engine (`apps/web/src/lib/autosave.ts`), so the client's side of #18 belongs here. (As built, the engine is mounted by PR-13's page — `routes/app/note.$noteId.tsx`, with `features/notes/useAutosave.ts` holding one machine per note id — so the writers of `content` are that page, `POST /api/notes`, `PUT …/content` from a non-browser client, and `pnpm db:seed`. Client-side navigation away from a dirty buffer goes through `features/notes/useNavigationGuard.ts` (Save / Discard / Stay) with `enableBeforeUnload: false`, because the unload prompt is PR-14's and two owners of it is two prompts on a tab close. Everything below is what the endpoint is specified against, and what its integration tests assert.) Every `PUT` carries `baseVersion` = the last version that client has seen. A `5xx` or a transport failure is retried up to five times by re-sending **the identical request** (1 s, 2 s, 4 s, 8 s, 30 s — the same bytes and the same `baseVersion`, which is what makes the next bullet sound). While one of those replies is missing, nothing newer leaves: a flush that arrives mid-backoff (a `blur`, a note switch, `visibilitychange → hidden`, `Ctrl/Cmd+S`) sends the owed request instead of the newest buffer, so the client never mistakes its own earlier write for a second writer; `Ctrl/Cmd+S` and *Retry* from the spent-budget `error` state are the one flush that re-funds the five-attempt schedule, and any flush that goes out clears the previous failure, because the pill reads the failure before the state and must not describe a dead cycle over a live request. A `409 VERSION_CONFLICT` whose `data.content` equals the bytes that went out is read as "the write landed and only the reply was lost": the client adopts `data.version` and keeps typing instead of showing a conflict over text the server already holds; a payload that differs is the real second writer and becomes the conflict UI. The writes that leave from an exiting page are the unload pair — `visibilitychange → hidden` and `pagehide`, both `fetch(…, { keepalive: true })` with the same `PUT` and the same `X-CSRF-Token` (which is why it is `fetch` and not `navigator.sendBeacon`, unable to set headers), and hidden first, because a closing tab hides before `pagehide` and an ordinary request started there is aborted by the unload — and, for `hidden` only, when no reply is owed, because the ordinary `hidden` is a tab switch whose page survives to read the answer. They are attempted only for a request **body** of at most 60 KiB, since browsers cap a `keepalive` body near 64 KiB and JSON escaping turns a 58 KiB buffer of quotes into a ~116 KiB body the browser refuses before it leaves; over that nothing is attempted and the browser's own dirty-guard prompt covers the buffer (**PR-14**). |
 | Timestamps | ISO-8601 UTC strings (`isoDateTimeSchema`), i.e. what `JSON.stringify(new Date())` produces. |
 | Ids | UUIDv7 strings. |
 | Lists | `{ items, total, limit, offset }` (`paginatedSchema()`), `limit` ≤ 100, default 50 — except the tree and search, which have their own shapes below. |
@@ -143,7 +140,7 @@ conflict (plan §11.4).
 | 18 | `PUT /api/notes/:id/content` | yes | `contentUpdateSchema` | `200 NoteWithContent` (`version:version+1`) + `ETag: W/"v<new version>"` | **PR-10** (the versioned write, and the read side #17 is PR-09: `baseVersion` is compared, never trusted, and `version + 1` happens in the **same** `UPDATE` as the new envelope, so two tabs holding one version cannot both win and a request killed mid-flight leaves no half-written note. A stale `baseVersion` is `VERSION_CONFLICT` carrying `data.content` and `data.version` — the server's current body and version, which PR-14's autosave compares with the exact snapshot it sent before it calls anything a conflict. The write filters on `user_id` too, so a note that is missing **or** somebody else's is re-read scoped and answered `404`, never the `409` that would confirm the row (and its content) exists. `If-Match` is optional and honoured when present (see Concurrency above); an empty `content` is legal and still stores a real envelope, and `content_bytes`/`word_count`/`content_updated_at` move with the body — the only endpoint that moves `version` at all. `baseVersion` is bounded by `MAX_NOTE_VERSION`, the `int4` ceiling of the column it is compared against: a body naming a version past it is `400 VALIDATION` on `baseVersion`, not a Postgres `22003` that `mapError()` can only report as `500`) |
 | 19 | `PATCH /api/notes/:id` | yes | `renameMoveSchema` | `200 NoteNode` | **PR-09** (rename and/or re-file in one request, applied as **one** `UPDATE` inside one transaction, so the sibling index judges the `(folder, name)` the request asked for and never a half-applied pair — and a move whose destination already holds the name is `409 CONFLICT` carrying that row's id; `folderId: null` moves to the root and a name that still ends in `.md` is stripped once on the way in; `version` is untouched, so renaming never invalidates an open editor) |
 | 20 | `DELETE /api/notes/:id` | yes | — | `204` | **PR-09** (hard delete of the row and its envelope; a second delete answers `404`) |
-| 21 | `GET /api/search?q=&limit=` (`searchPath()`) | yes | — | `searchResponseSchema` | **PR-11 — not implemented.** No route module registers it, so this path answers the envelope's `NOT_FOUND` like any unknown path. The contract is committed (`ROUTES.search`, `search.schemas.ts`: `q` required and ≤ 200 chars, `limit` ≤ 25), and the endpoint was to answer name matches from SQL plus body matches after decryption over at most 500 candidates. Adding it is a route module, a service that walks `notes` newest-first, and a row in this table that stops saying *not implemented*. |
+| 21 | `GET /api/search?q=&limit=` (`searchPath()`) | yes | query `q` (required, trimmed, non-blank, ≤200 chars) and optional `limit` (1–25, default 25) | `searchResponseSchema` (`{results}`, ≤25) | **PR-11** (two passes over the caller's own rows, because bodies are encrypted: SQL matches **names and folder names**, testing every note the caller owns (at most 500 *matching rows* come back, name matches ordered before folder matches, which is the only reason that bound cannot change the ≤25 you are shown) — `ILIKE` on `lower(name)` with `%`, `_` and `\` escaped, so a search for `100%` means the discount — and a second pass decrypts up to **500** of the caller's most recently updated notes and matches name, folder path and **body**. Ordering is `name hit > body hit > recency` (`score` is 2 or 1; equal scores fall to `content_updated_at DESC`, then `id`). `folderPath` is the note's folder path, `/`-joined and `""` at the root; `snippet` is ≤120 **code points** of the plaintext around the match, cut so it can never split an emoji, and `""` when the match was not in a body. `q` blank, whitespace-only or absent is `400 VALIDATION` naming `q`, and a `limit` the schema cannot honour (`0`, `26`, `ten`) is the same, so no caller can ask for more than the 500-note scan implies. Everything is scoped by `user_id` inside the repository: another user's notes are not excluded by a filter, they are not in the statement, and a query only they contain answers `200 {results: []}`. A note whose stored body does not authenticate is **skipped** — its id is logged, the rest of the corpus is still searched, and the request is not a `500`. **The accent asymmetry is part of the contract:** search keys are folded (NFD, combining marks stripped) inside the in-process pass only, so `cafe` finds a note named `café` while that note is inside the 500-candidate window, and only the exact `café` matches outside it (`unaccent` is not installed and a fold is not a `LIKE` pattern; closing the gap needs a folded generated column, which is backlog PR-29). Pinned by its own integration test, so it cannot be "fixed" quietly) |
 | 22 | `GET /api/settings`, `PATCH /api/settings` | yes | `patchSettingsSchema` | `Settings` | **PR-09** (get-or-create: a caller with no row reads the column defaults with `200` and leaves exactly one row behind, which the next `GET` reads back, so PR-16 has no "settings missing" state to render; `PATCH` ensures the same row, so it can never be a zero-row write reported as success, and it is partial but never empty) |
 
 ## Examples
@@ -220,6 +217,52 @@ would have left `version` where it was (**PR-10**).
 
 `path` is dot-joined relative to the request body (an issue with no path reports as `body`); there are
 no Zod codes on the wire.
+
+### `GET /api/search?q=quarterly` — 200
+
+```jsonc
+// ← 200 (searchResponseSchema)
+{
+  "results": [
+    // score 2: the query is in the note's name. `snippet` is "" because there was no body match to quote.
+    { "noteId": "0198…", "name": "quarterly report", "folderPath": "work/2026", "snippet": "", "score": 2 },
+    // score 1: the query is in the body, so the snippet is up to 120 code points of plaintext around the match.
+    {
+      "noteId": "0199…", "name": "notes on the retreat", "folderPath": "work/2026",
+      "snippet": "follow-ups: the quarterly report is due Friday, before the offsite", "score": 1
+    }
+  ]
+}
+```
+
+`score` is a tier, not a relevance: 2 for a hit on the note's own name, 1 for a hit on its body or on one of its
+folder names, and the list arrives already ordered (`score DESC`, then `content_updated_at DESC`, then `id`), so a
+client renders it as it came and never re-sorts on `score` alone. An empty `results` and an empty corpus are the
+same response, which is what lets this endpoint answer about another user's words without admitting they exist.
+
+A snippet carries no ellipsis and no highlight markers: it is raw text from the note, cut on a code-point boundary
+so an emoji cannot arrive as half a character, and it is placed around the match. The one corner where it cannot be
+— a query whose case fold differs between whole-string and per-character folding, which is what a Greek final sigma
+does — quotes the front of the body instead of dropping the result, and `search.service.test.ts` pins that
+degradation. PR-17 highlights the match from the query it still has.
+
+**Why a name hit can be missing a body hit, and vice versa.** Bodies are encrypted, so no index can see them
+(ADR-0002). A query therefore runs twice: once in SQL over names and folder names, which tests every note the
+caller owns (returning its newest ≤500 matches, name matches first) and needs no key, and once in the process over the ≤500 most recently updated notes, which decrypts and
+reads the body. The consequence is a documented asymmetry rather than a bug to chase:
+
+| the note named `café`… | `?q=café` | `?q=cafe` |
+| --- | --- | --- |
+| inside the 500-candidate window | found | found — search keys are accent-folded (NFD, combining marks stripped) in the in-process pass |
+| outside it | found — the SQL branch saw the exact name | **not found** — SQL cannot fold, and the pass that can never saw that far back |
+
+The same rule in one sentence: `cafe` finds a note named `café` whenever that note is inside the 500-candidate
+window, and only the exact `café` matches outside it. Making name search uniformly accent-insensitive needs a folded
+generated column or `unaccent`, which is backlog **PR-29**; until then `search.service.int.test.ts` asserts the
+miss, so the gap can be neither closed quietly nor mistaken for a regression. Body search has no comparable gap to
+document, because it never runs outside the window at all: a body match beyond the 500 newest notes is simply not
+found, accents folded or not. 500 notes is where plan §6 puts the MVP corpus, with `pg_trgm`/`tsvector` as the
+scale-out path past a few thousand.
 
 ### `GET /api/nope` — 404 from the route table
 

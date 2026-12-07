@@ -149,6 +149,16 @@ commit a four-node cycle. Both interleavings are asserted in `services/folder.se
 * **Generated names never lose a race.** A unique violation on a server-generated `new-file-<msepoch>` name is
   re-picked with a fresh read (`GENERATED_NAME_ATTEMPTS`) rather than answered `409` with a stranger's id; a name
   the client typed still clashes on purpose.
+* **Search is two passes, because bodies are ciphertext.** `GET /api/search` (`routes/search.routes.ts` →
+  `services/search.service.ts`) takes metadata hits from SQL — `searchNotesByMetadata`, `ILIKE` on `lower(name)` and
+  on each folder-name *segment* of the breadcrumb (the `/`-joined path is a projection, and `/` is a forbidden name
+  character), with `%`, `_` and `\` escaped — and then decrypts up to 500 of the caller's most recently updated notes
+  (`listRecentNotesForSearch`, via `openNoteByIds`) for the body pass. Both statements are scoped by `user_id` inside
+  the repository, and both join `folders.repo.ts`'s `folderPathCte`, so the path is the same projection `GET /api/tree`
+  returns rather than a third implementation. Ordering is name-hit › body-hit › recency, `limit` bounds the *matching
+  rows* (which is the only reason the 500-row cap on the second pass cannot silently reorder the ≤25 you are shown),
+  and a note whose envelope fails to authenticate is **skipped with its id logged** — never a `500`, never blank
+  content, and never a hole in the result set that a client could mistake for a deleted note.
 
 ---
 
@@ -159,27 +169,27 @@ commit a four-node cycle. Both interleavings are asserted in `services/folder.se
 | `routes/__root.tsx` | built | Providers + a bare `<Outlet/>`. Its `beforeLoad` runs `guardNavigation(pathname)` once for every URL; it owns **no furniture** (a `pathname` branch here is the mistake this file exists to make impossible). |
 | `routes/_auth.tsx` (pathless) + `_auth/{login,setup,signup}.tsx` | built | The centered column, wordmark and theme toggle the three credential pages want. Paths stay `/login`, `/setup`, `/signup`. |
 | `routes/app/route.tsx` | built | The `/app` layout: `AppShell` + `Sidebar` + `StatusBar`, the subtree guard (`isAppPath`), the single `['tree', userId]` query, `AppContext`, and `SettingsEffects`. |
-| `routes/app/index.tsx` | built | Recent notes — recency derived from the tree response by `recentNotes()` (`contentUpdatedAt`, newest first; there is no recency endpoint) — and the empty state. |
+| `routes/app/index.tsx` | built | Recent notes — recency derived from the tree response by `recentNotes()` (`contentUpdatedAt`, newest first; there is no recency endpoint) — and the empty state. Its note summary moved to the note page when PR-13 landed. |
 | `routes/app/settings.tsx` | built | Autosave toggle, theme, change-password, sign-out-everywhere (`features/settings/*`). |
-| `routes/app/note/$noteId.tsx` | **not built** | PR-13. Nothing mounts an editor, so nothing in the UI reads or writes a note body (ADR-0003). |
-| `routes/app/search.tsx` | **not built** | PR-17. There is no search UI because there is no search endpoint (PR-11). |
+| `routes/app/note.$noteId.tsx` | built | PR-13's editor page — flat filename, **not** a `note/` directory. `EditorPane` + `EditorToolbar` + `PreviewPane`, one `useAutosave` per note id (`key={noteId}`), `useNavigationGuard` for client-side navigation. `ADR-0003`. |
+| `routes/app/search.tsx` | built | PR-17's search page. The query lives in the URL (`?q=`, shareable and reload-stable); `features/search/*` owns the box, the list, the highlighting and the chord. |
 
 **State has exactly three homes.** Server state is TanStack Query (`queryKeys` in
-`apps/web/src/lib/queryClient.ts`); routing is the router; `src/lib/uiStore.ts` is the tiny persisted-UI box
-(`nt.`-prefixed `localStorage`: `theme`, `sidebarCollapsed`, `treeCollapsed`, the last a **sparse** set of
-collapsed folder ids). There is no global client store. The crash mirror for an unsaved buffer
-(`lib/draft.ts`, `localStorage['note-draft:<id>']`) is deliberately **not** a `uiStore` key: it is a note body,
-not a preference.
+`apps/web/src/lib/queryClient.ts` — auth, `['tree', userId]`, `['note', id]`, `['search', userId, q]`);
+routing is the router; `src/lib/uiStore.ts` is the tiny persisted-UI box (`nt.`-prefixed `localStorage`:
+`theme`, `sidebarCollapsed`, `treeCollapsed`, `editorMode` — the middle two of the first three being a **sparse**
+set of collapsed folder ids and a sidebar flag). There is no global client store. The crash mirror for an unsaved
+buffer (`lib/draft.ts`, `localStorage['note-draft:<id>']`) is deliberately **not** a `uiStore` key: it is a note
+body, not a preference.
 
 **Guards.** `decideNavigation` in `features/auth/session.tsx` is the auth decision table (plan §4) as a pure
 function; a page never redirects. The guard failing is not an error: a dead API reads "signed out, nothing installed", which lands on
 `/login`, the one page that can then explain the dead network by trying. A screen gates its error state on
 `isError && !hasData`, never on `isError` alone, because a failed background refetch keeps its data.
 
-**The autosave engine (`lib/autosave.ts` + `features/notes/useAutosave.ts`).** Built by PR-14, unit-tested, and
-**mounted by no page** (its consumer is PR-13's editor route); `src/test/editor-harness.tsx` is the stand-in that
-lets the round-trip tests exist. It is worth describing anyway, because it is the sharpest piece of state
-management in the repo and the API contract already assumes it:
+**The autosave engine (`lib/autosave.ts` + `features/notes/useAutosave.ts`).** Built by PR-14 and mounted by
+PR-13's note page; `src/test/editor-harness.tsx` survives as the stand-in the DOM tests use to assert the *flag*
+contract. It is the sharpest piece of state management in the repo, and the API contract assumes it:
 
 * Six states — `clean · dirty · saving · retrying · conflict · error` — published through one cached
   `snapshot()`; `failure` is a separate channel and is read **before** `state`, because "Not saved — the server
@@ -227,14 +237,17 @@ rather than a mounted Radix root.
 | `Enter` | open the focused row (a note selects it into `AppContext`; a folder toggles) | yes |
 | `F2` | rename the focused row (inline field, `<row>-<field>` and `<field>-error` hooks) | yes |
 | `Delete` / `Backspace` | delete the focused row (typed-name confirmation when it is not empty) | yes |
-| `Ctrl`/`Cmd`+`S` | force a save now | implemented in the engine (`useAutosave`); needs PR-13's page to have a focused buffer |
-| `Ctrl`/`Cmd`+`K` | the plan's search-page-link chord | **not bound** — PR-17 did not land. When it does, the rule is that it stays **editor-scoped while the editor has focus** (its keymap owns the chord and inserts a link) and shell-scoped otherwise. |
+| `Ctrl`/`Cmd`+`S` | force a save now, wherever the focus is in the app | yes (`features/notes/useAutosave.ts`'s document listener; the only owner of the chord) |
+| `Ctrl`/`Cmd`+`B` / `I` / `K` | bold / italic / link in the note buffer | yes — bound **on the textarea only**, with `stopPropagation()`. `K` inserts `[]()`; that single `stopPropagation()` is the precedence rule below, not a detail of it |
+| `Ctrl`/`Cmd`+`K` | elsewhere in the app: focus the `TopBar` search box | yes — `features/search/useSearchChord.ts`, a **bubble-phase** `document` listener that also yields whenever the focused element is `textarea, input, select, [contenteditable="true"], [role="textbox"]`. Two mechanisms, one rule: the editor keeps `Ctrl/Cmd+K` while it has focus, the shell owns it otherwise, and both directions are asserted (`features/search/search-chord.test.tsx`, `components/editor/editor-pane.test.tsx`). A capture-phase listener would beat PR-13's handler and re-create the bug |
 | `Ctrl`/`Cmd`+`N` | — | **deliberately unbound, forever, and a test proves it.** Chromium opens a window/tab before any page handler sees the chord (Firefox/Edge reserve it likewise), so binding it would ship a shortcut that works in Firefox and silently does nothing in Chrome. `apps/web/src/components/notes/new-note-dialog.test.tsx` greps every non-test source file for the chord and drives the key to show it opens nothing. New-note stays reachable through its focusable buttons. |
 
 The tree is the only tab stop and the only key target, which is why the chevron inside a folder row calls
 `preventDefault()` on its **mousedown**: a `<button>` that takes focus on click would park the keyboard on a
-`tabindex={-1}` control that answers nothing, and `↓`/`F2`/`Delete` go silent until another row is clicked. The
-surface is small enough to state once, and `StatusBar` states it (`↑↓ ←→ Enter F2 Del`).
+`tabindex={-1}` control that answers nothing, and `↓`/`F2`/`Delete` go silent until another row is clicked. On the
+search page ↑ `↓` `Enter` walk the result rows (DOM focus, no combobox), and `Enter` in the box runs *that* query
+rather than opening a row of the previous one. The surface is small enough to state once, and `StatusBar` states it
+(`↑↓ ←→ Enter F2 Del`).
 
 ---
 
@@ -262,26 +275,31 @@ its floor gets tests, never a lower number.
 
 `pnpm test:e2e` is the MVP acceptance proof. Its scenario 7 — "the row at rest is ciphertext while the name is
 not" — may never be skipped, and a run where it does not execute is a red build. Scenarios with no element to
-happen to are `test.fixme` with the missing file named in the title: today those are the two editor scenarios
-(PR-13's route) and the new-note dialog's own fields (nothing mounts `useNewNoteDialog()`).
+happen to are `test.fixme` with the missing file named in the title; **PR-13 deleted its own** (the editor heading,
+toolbar and preview case and both autosave cases), so the suite's only remaining `fixme` is the new-note dialog's own
+fields in `notes.spec.ts`, because `useNewNoteDialog()` is mounted by nothing (see §8).
 
 ---
 
 ## 8. Where the build differs from the plan
 
-The plan is the historical record; these are the deltas a reader of the plan would otherwise get wrong.
+The plan is the historical record; these are the deltas a reader of the plan would otherwise get wrong. PR-11,
+PR-13 and PR-17 merged after the first draft of this file, which is why the list is now short — and short is the
+point: a docs pass that has nothing in this table is a docs pass that stopped describing the code.
 
 | Plan said | As built |
 | --- | --- |
-| PR-11 — `GET /api/search` | **Not implemented.** `ROUTES.search` and `packages/contracts/src/search.schemas.ts` exist, `docs/API.md` #21 keeps its row and says so; the server registers no search route, so `GET /api/search` answers the §9.1 `NOT_FOUND` envelope like any unknown path. The in-process filter over decrypted bodies it was going to run is therefore also absent. |
-| PR-13 — the editor pane, toolbar and preview | **Not implemented.** No `routes/app/note/$noteId.tsx`, and none of the planned editor dependencies (`@uiw/react-codemirror`, `react-markdown`, `remark-gfm`, `rehype-sanitize`) are installed. The representation it was going to edit is committed (ADR-0003), and the CSP concession it needs (`style-src 'unsafe-inline'`) is already in `app.ts`. |
-| PR-17 — the search UI | **Not implemented**, as a consequence of PR-11. No `routes/app/search.tsx`, and `Ctrl/Cmd+K` is unbound. |
-| PR-15 — the new-note dialog "wired into the shell" | The dialog, the hook (`useNewNoteDialog()`), the generated-name rule and the `409`-with-winner branch are all built and tested; **no shell component calls the hook**, so the dialog has no trigger in the running app. PR-12's `TopBar`/`StatusBar`/tree-context-menu buttons are the call sites the brief expected, and they are unchanged. |
-| PR-14 — autosave "in the editor" | Built and covered; mounted only by tests (`src/test/editor-harness.tsx`), because its page is PR-13's. |
-| §8 "`@uuidjs/uuid-v7`" | The package does not exist on the registry; `uuid@14`'s `v7` behind the single `newId()` helper. Recorded in `docs/DATA-MODEL.md` §8. |
-| §5 "`fastify-type-provider-zod`" | Not used: handlers `schema.parse()` and let `ZodError` reach `mapError()`. Recorded in `app.ts`'s doc comment ("deliberately absent here"). |
-| `schema.ts` declares `pgcrypto` | drizzle-orm 0.45 cannot declare an extension, so `CREATE EXTENSION IF NOT EXISTS pgcrypto` is a hand-added statement above the generated block of the migration, and drizzle-kit hashes applied files — so it must survive regeneration and the migration must never be rewritten. |
-| §11's recent-notes list ("the search endpoint tells you what is recent") | Recency is derived from `GET /api/tree` by `recentNotes()` in `features/tree/tree.selectors.ts` (`contentUpdatedAt`, newest first, because `updatedAt` also moves on a rename). There is **no** recency endpoint — the `/api/search/recent` mirror `AGENTS.md` claimed is a path this API has never had, and that file is corrected here. |
+| PR-13 §2/§5 — "CodeMirror 6 (`@uiw/react-codemirror`)" | **Substituted: the buffer is a `<textarea>`.** The spike was a contract question, not a bundle-size one: PR-14 owns the buffer and its flush triggers, PR-14's specs assert DOM values, and PR-19 wrote `getByTestId('editor').fill(...)`/`toHaveValue(...)` — all textarea semantics. `components/editor/MarkdownEditor.tsx` is ~180 lines, `lib/markdown.ts` is pure, and the three installed libraries are `react-markdown`, `remark-gfm` and `rehype-sanitize` (**no `rehype-raw`, ever**). [`MVP-13.md`](plans/mvp/MVP-13.md) §10 is the record; [ADR-0003](adr/0003-editor-mode.md) is the decision. |
+| PR-13 §5 — "`note-title` is an editable title field" | **A heading, not a field.** The tree owns rename, so the header reads the name from `['tree', userId]`; a second input writing that row is the one-renderer bug `AGENTS.md` names. The acceptance criterion ("shows the renamed note without a reload") is met by the heading. |
+| PR-15 — the dialog "wired into the shell" | **Still the one user-visible gap.** The dialog, `useNewNoteDialog()`, the generated `new-file-<msepoch>` name, the debounced uniqueness read and the `409`-with-the-winner's-id branch are built and tested, and no shell component calls the hook. That is also why `apps/web/e2e/notes.spec.ts` still carries the suite's only `test.fixme`. |
+| PR-14 — autosave "in the editor" | True of the code now: PR-13's page mounts `useAutosave` per note id. `src/test/editor-harness.tsx` survives because the DOM tests assert the *flag* contract, and covering those rows with the real engine is the open follow-up. |
+| PR-11 — search "over names, folder paths and decrypted bodies" | Implemented, with two limits the plan stated as consequences rather than contracts, now pinned: the body pass scans **at most 500** of the caller's most recently updated notes, and name matching is accent-folded **only inside that window** (`cafe` finds `café` there and only the exact `café` outside it, because `unaccent` is not installed and a fold is not a `LIKE` pattern). Closing the gap needs a folded generated column — backlog PR-29. `search.service.int.test.ts` asserts the miss either way. |
+| §11.5 — `Ctrl/Cmd+K` "the editor's CodeMirror keymap" | The substitution made the precedence rule simpler, not different: PR-13's keymap binds `B`/`I`/`K` on the textarea and calls `stopPropagation()`; PR-17's shell listener is deliberately **bubble-phase** and yields to any focused text control. `features/search/useSearchChord.ts` refuses to act on a text control, which also holds for a buffer that is not a textarea. |
+| §8 — "`@uuidjs/uuid-v7`" | The package does not exist on the registry; `uuid@14`'s `v7` behind the single `newId()` helper. Recorded in `docs/DATA-MODEL.md` §8. |
+| §5 — "`fastify-type-provider-zod`" | Not used: handlers `schema.parse()` and let `ZodError` reach `mapError()`. Recorded in `app.ts`'s doc comment ("deliberately absent here"). |
+| `schema.ts` declares `pgcrypto` | drizzle-orm 0.45 cannot declare an extension, so `CREATE EXTENSION IF NOT EXISTS pgcrypto` is a hand-added statement above the generated block of the migration; drizzle-kit hashes applied files, so the committed migration must never be rewritten. |
+| §11's recent-notes list ("the search endpoint tells you what is recent") | Recency is derived from `GET /api/tree` by `recentNotes()` in `features/tree/tree.selectors.ts` (`contentUpdatedAt`, newest first — `updatedAt` also moves on a rename). PR-11 shipped **no** `/api/search/recent`; there is one source for "which note is newest". |
+
 Backlog items PR-21…PR-30 (passkeys, WYSIWYG, trash/history, FS-style export, three-way merge UI, tags/palette,
 attachments, sharing, an encrypted search index, backup automation) are **roadmap, not architecture**: nothing in
 this repository starts them, and the rule that keeps that true is in `AGENTS.md`.

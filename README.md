@@ -6,9 +6,10 @@ port**, and a production deploy that is one `docker compose up`.
 
 This repository is the built MVP, not a plan for one. What is here is documented as it is built:
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) is the map, [`docs/adr/`](docs/adr/) is the set of decisions behind
-it, and [`docs/ARCHITECTURE.md` §8](docs/ARCHITECTURE.md#8-where-the-build-differs-from-the-plan)
-lists the slices the plan asked for that did not land — the note editor and search are the two that matter, and
-["what this build does not do"](#what-this-build-does-not-do) says what they cost a person using the app today.
+it, and [`docs/ARCHITECTURE.md` §8](docs/ARCHITECTURE.md#8-where-the-build-differs-from-the-plan) is the short list of
+places where the build and the plan genuinely disagree — one missing UI trigger, two substituted libraries, and a
+hand-written SQL statement. ["What this build does not do"](#what-this-build-does-not-do) says what that costs a
+person using the app today.
 
 | | |
 | --- | --- |
@@ -161,17 +162,19 @@ script declares its own mode on its own command line, so a line in `.env` can ne
 
 ## What this build does not do
 
-**Not in this build** (each is a slice of the plan that did not land; the issue is not that they are hard, it is
-that they were not shipped — [ADR-0003](docs/adr/0003-editor-mode.md) and
+**Not in this build** — one thing, and it is a missing affordance rather than a missing feature (the full list is
 [`docs/ARCHITECTURE.md` §8](docs/ARCHITECTURE.md#8-where-the-build-differs-from-the-plan)):
 
-* **No note editor pane.** There is no `/app/note/<id>` page, so the UI cannot show or change a note body. Names,
-  folders, sizes and timestamps are all real; the text is written through the API (`PUT
-  /api/notes/:id/content`) or by `pnpm db:seed`.
-* **No search.** `GET /api/search` (plan PR-11) is not implemented, and there is no search page or `Ctrl/Cmd+K`
-  chord. The recent-notes list on `/app` is derived from the tree, not from a search endpoint.
-* **No create-note button.** The dialog, its generated `new-file-<msepoch>.md` name and its conflict handling are
-  built and tested, but nothing in the shell calls them; create notes through `POST /api/notes` for now.
+* **No create-note button.** The dialog, its generated `new-file-<msepoch>.md` name, its uniqueness check and its
+   `409`-with-the-winner's-id branch are built, tested and mounted by nothing: no shell component calls
+   `useNewNoteDialog()`, so there is no trigger to click. Create a note with `POST /api/notes` (an empty body is a
+   valid note) or run `pnpm db:seed`, and expect the suite's one remaining `test.fixme` — in
+   `apps/web/e2e/notes.spec.ts` — to be deleted by the PR that adds the button.
+
+Worth knowing what *is* here, because three slices landed late and older prose in the plan does not mention them:
+search is `GET /api/search` over names, folder paths and decrypted bodies, with `/app/search` behind `Ctrl/Cmd+K`;
+and `/app/note/<id>` is a real editor — a Markdown `<textarea>`, a 15-item toolbar, a sanitized preview and three
+modes, with PR-14's autosave behind it ([ADR-0003](docs/adr/0003-editor-mode.md)).
 
 **Deliberately not in the MVP** (the backlog, [`docs/plans/mvp/MVP-FULL-PLAN.md` §3.2](docs/plans/mvp/MVP-FULL-PLAN.md)
 and [Track G](docs/plans/mvp/README.md#post-mvp-backlog-do-not-start-before-pr-20-merges)): passkeys/WebAuthn ·
@@ -193,11 +196,10 @@ metrics/tracing · i18n · SSR or a static export of the SPA.
 | [`docs/NAME-RULES.md`](docs/NAME-RULES.md) | The name rules: the character set, the 120-char cap, the `.md` rule, `new-file-<msepoch>`. |
 | [`AGENTS.md`](AGENTS.md) | For whoever (human or agent) edits the code next: the command list, the layout conventions, the invariants that are easy to break. |
 
-**The surface.** 24 HTTP operations are documented in `docs/API.md`'s 22-row contract table, and 23 of them are
-registered — verified against the compiled app with Fastify's `hasRoute`, and the one that is not is
-`GET /api/search` (plan PR-11, see [what this build does not do](#what-this-build-does-not-do)). Of the 23, `GET
-/api/notes/:id` and `PUT /api/notes/:id/content` are reachable only through the API, because nothing in the UI reads
-or writes a note body yet. `DELETE /api/users/:id` is a documented non-goal: destructive administration does not
+**The surface.** 24 HTTP operations are documented in `docs/API.md`'s 22-row contract table, and **all 24 are
+registered** — verified against the compiled app with Fastify's `hasRoute`. The whole table is reachable through the
+browser too: the tree, settings, the note editor (`/app/note/<id>`) and search (`GET /api/search` behind
+`/app/search`) all have a page. `DELETE /api/users/:id` is a documented non-goal: destructive administration does not
 exist. Every write except the credential trio needs the session cookie **and** the `X-CSRF-Token` double-submit;
 `POST /api/auth/{setup,register,login}` are the exempt bootstrap calls.
 

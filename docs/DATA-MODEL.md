@@ -122,7 +122,7 @@ derived from `expires_at`; a column nothing reads would only create a second, co
 | `key_version`        | `integer NOT NULL DEFAULT 1`             | which key sealed *this row*; rewritten by `scripts/rotate-note-key.ts` (PR-06) |
 | `content_format`     | `text NOT NULL DEFAULT 'markdown'`       | forward-compatible; a later upload PR writes `'html'`   |
 | `content_bytes`      | `integer NOT NULL DEFAULT 0`             | plaintext bytes, so the 1 MiB limit is answerable without decrypting (PR-10) |
-| `word_count`         | `integer NOT NULL DEFAULT 0`              | recents + PR-12 search preview                          |
+| `word_count`         | `integer NOT NULL DEFAULT 0`              | the note page's fact line (`app-note-facts`), via `GET /api/notes/:id`                          |
 | `content_updated_at` | `timestamptz NOT NULL DEFAULT now()`      | the recents order; PR-12's "last edited" filter         |
 | `created_at`         | `timestamptz NOT NULL DEFAULT now()`      |                                                         |
 | `updated_at`         | `timestamptz NOT NULL DEFAULT now()`      |                                                         |
@@ -261,8 +261,9 @@ Two more things the same transaction decides, both because the tree is data and 
   and the values pass through `rawTimestamp()` / `rawTextArray()` in `db/rows.ts`, which tolerate the shapes a
   driver may actually deliver — a `Date`, an integer, the integer as text, ISO or Postgres text; a JS array or the
   array literal Postgres writes (`{"Top","Mid"}`, escapes and all) — and throw rather than invent `1970-01-01`.
-  `db/rows.test.ts` pins the parser and `folders.repo.int.test.ts` pins the row, so the next raw statement (PR-11's
-  search is the likely candidate) has two things to copy and one mistake not to repeat.
+  `db/rows.test.ts` pins the parser and `folders.repo.int.test.ts` pins the row. That is not hypothetical: PR-11's two
+  raw statements (`searchNotesByMetadata`, `listRecentNotesForSearch`) are built on `folderPathCte` and parse through
+  the same helpers, so a third one has two things to copy and one mistake not to repeat.
 
 ## 4. The optimistic-locking contract (PR-10's 409)
 

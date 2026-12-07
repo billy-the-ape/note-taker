@@ -3,11 +3,12 @@
 > **Task ID:** `PR-11` · **Branch:** `feat/pr-11-search-api` · **Size:** M (1–2 days) · **Depends on:** PR-10 (merged)
 > **Track:** D Domain API (strict order 09 → 10 → 11) · **Review gate:** M2 (closes M2) · **Unblocks:** PR-17 (search UI)
 >
-> **Status (PR-20): not implemented.** The server registers no search route; `ROUTES.search` and
-> `packages/contracts/src/search.schemas.ts` are committed and unused, and `GET /api/search` answers the envelope's
-> `NOT_FOUND`. Work this brief as written, then update `docs/API.md` #21, delete the PR-11 row in
-> [`README.md`](README.md) (this folder's index), and delete the matching row in
-> [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md) §8.
+> **Status: implemented** — `feat/pr-11-search-api`, merged into `main` as PR-11. `routes/search.routes.ts` and
+> `services/search.service.ts` register `GET /api/search` (`docs/API.md` #21 documents the two-pass contract: SQL over
+> names and folder names, then a decrypting pass over at most 500 of the caller's most recently updated notes, scored
+> name-hit › body-hit › recency, with the NFD accent-fold asymmetry pinned by its own integration test). The follow-ups
+> it deliberately left are the folded generated column (backlog PR-29) and the recency list, which PR-12 derives from
+> `GET /api/tree` instead — there is no `/api/search/recent`.
 
 Self-contained work order — everything you need is below; do not load `MVP-FULL-PLAN.md`.
 
@@ -46,8 +47,13 @@ Conventional-commit title; PR body starts `Task: PR-11`; CI green; never lower a
 
 ## 4. Required behavior
 
-- **Name / folder-path match in SQL:** `ILIKE` on `lower(name)` **with `%` and `_` escaped** so they are literal. This
-  branch guarantees coverage of the whole corpus, but it is **accent-sensitive** (see the Unicode rule below).
+- **Name / folder-path match in SQL:** `ILIKE` on `lower(name)` **with `%` and `_` escaped** so they are literal
+  (`\` is escaped too, being the escape character). The folder half matches a **segment** of the breadcrumb — one
+  folder name — rather than the `/`-joined path: `/` is a forbidden name character (`docs/NAME-RULES.md`), so a query
+  containing it should match nothing instead of every note under some folder. This branch tests the whole corpus,
+  though it returns at most **500 matching rows** — and `ORDER BY name_matched DESC, content_updated_at DESC` is what
+  keeps that bound from dropping a name hit in favour of 500 newer folder matches (PR-11 review); the ordering is
+  part of the contract, not an optimization. It is also **accent-sensitive** (see the Unicode rule below).
 - **Name / path / body match in-process:** load up to **500** most recently updated notes for the user, decrypt, and match
   the name, the folder path and the body case-insensitively (substring/word). This pass is what makes results
   accent-aware, and it is also where a name hit is distinguished from a body hit for scoring.
@@ -68,7 +74,10 @@ Conventional-commit title; PR body starts `Task: PR-11`; CI green; never lower a
 
 **Create:** `apps/server/src/services/search.service.ts`, `apps/server/src/routes/search.routes.ts`,
 `apps/server/src/{services,routes}/search.int.test.ts` (+ a 1 000-note fixture helper in `src/test/fixtures.ts`).
-**Modify:** `apps/server/src/app.ts` (add-only route registration), `docs/API.md`.
+**Modify:** `apps/server/src/app.ts` (add-only route registration), `docs/API.md`. (Two statements were unavoidable
+in `db/repositories/notes.repo.ts` — `searchNotesByMetadata` and `listRecentNotesForSearch`, both joining
+`folders.repo.ts`'s new `folderPathCte` — because "scoped to `auth.userId` inside the repository" and "the folder
+path is SQL's breadcrumb walk" are both rules about the statement, not about a caller.)
 
 ## 6. Acceptance criteria (integration)
 
